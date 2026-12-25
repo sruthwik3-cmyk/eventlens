@@ -1,0 +1,316 @@
+import asyncio
+import io
+import zipfile
+from pathlib import Path
+from typing import List
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from app.core.security import require_admin, get_optional_user
+from app.database.session import get_db
+from app.models.entities import Event, Photograph, DetectedFace, ProcessingJob, Profile
+from app.schemas.schemas import PhotographResponse, FaceResponse, GenericMessage
+from app.services.storage_service import save_event_photo, compute_sha256, ALLOWED_EXTENSIONS
+from app.services.processing_service import process_event_photos_job, process_single_photograph
+
+router = APIRouter(tags=["Photographs & Face Processing"])
+
+
+def _serialize_photo(p: Photograph) -> PhotographResponse:
+    return PhotographResponse(
+        id=p.id,
+        event_id=p.event_id,
+        original_filename=p.original_filename,
+        image_url=f"/api/photos/{p.id}/file",
+        thumbnail_url=f"/api/photos/{p.id}/file?thumb=true",
+        mime_type=p.mime_type,
+        file_size_bytes=p.file_size_bytes,
+        width=p.width,
+        height=p.height,
+        source=p.source,
+        processing_status=p.processing_status,
+        processing_error=p.processing_error,
+        face_count=p.face_count,
+        processing_time_ms=p.processing_time_ms,
+        blur_score=p.blur_score,
+        created_at=p.created_at,
+    )
+
+
+@router.post("/events/{event_id}/photos/upload")
+async def upload_photos(
+    event_id: str,
+    files: List[UploadFile] = File(...),
+    auto_process: bool = Query(default=True),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
+
+    uploaded: list[PhotographResponse] = []
+    skipped_duplicates: list[str] = []
+    errors: list[dict] = []
+
+    def _ingest_one(raw_bytes: bytes, fname: str, source: str):
+        sha = compute_sha256(raw_bytes)
+        dup = (
+            db.query(Photograph)
+            .filter(Photograph.event_id == event_id, Photograph.sha256_hash == sha)
+            .first()
+        )
+        if dup:
+            skipped_duplicates.append(fname)
+            return None
+        meta = save_event_photo(event_id, raw_bytes, fname)
+        photo = Photograph(
+            event_id=event_id,
+            uploaded_by=user.id,
+            original_filename=fname,
+            storage_path=meta["storage_path"],
+            thumbnail_path=meta["thumbnail_path"],
+            mime_type=meta["mime_type"],
+            file_size_bytes=meta["file_size_bytes"],
+            width=meta["width"],
+            height=meta["height"],
+            sha256_hash=meta["sha256_hash"],
+            source=source,
+            processing_status="pending",
+        )
+        db.add(photo)
+        db.commit()
+        db.refresh(photo)
+        uploaded.append(_serialize_photo(photo))
+        return photo.id
+
+    new_ids: list[str] = []
+    for f in files:
+        fname = f.filename or "photo.jpg"
+        ext = Path(fname).suffix.lower()
+        data = await f.read()
+
+        if ext == ".zip":
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    for member in zf.namelist():
+                        if member.endswith("/") or "__MACOSX" in member:
+                            continue
+                        m_ext = Path(member).suffix.lower()
+                        if m_ext not in ALLOWED_EXTENSIONS:
+                            continue
+                        try:
+                            m_bytes = zf.read(member)
+                            pid = _ingest_one(m_bytes, Path(member).name, "zip")
+                            if pid:
+                                new_ids.append(pid)
+                        except Exception as exc:
+                            errors.append({"filename": member, "error": str(exc)})
+            except Exception as exc:
+                errors.append({"filename": fname, "error": f"Invalid ZIP archive: {exc}"})
+            continue
+
+        try:
+            pid = _ingest_one(data, fname, "upload")
+            if pid:
+                new_ids.append(pid)
+        except HTTPException as exc:
+            errors.append({"filename": fname, "error": exc.detail})
+        except Exception as exc:
+            errors.append({"filename": fname, "error": str(exc)})
+
+    job_id = None
+    if auto_process and new_ids:
+        job = ProcessingJob(
+            event_id=event_id,
+            job_type="face_processing",
+            status="queued",
+            total_items=len(new_ids),
+            message=f"Queued {len(new_ids)} photos for face detection.",
+            created_by=user.id,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        job_id = job.id
+        asyncio.create_task(process_event_photos_job(job.id, event_id, new_ids, user.id))
+
+    return {
+        "uploaded_count": len(uploaded),
+        "skipped_duplicates": skipped_duplicates,
+        "errors": errors,
+        "job_id": job_id,
+        "photos": uploaded,
+    }
+
+
+@router.get("/events/{event_id}/photos", response_model=list[PhotographResponse])
+def list_event_photos(
+    event_id: str,
+    status_filter: str | None = Query(default=None, alias="status"),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Photograph).filter(Photograph.event_id == event_id)
+    if status_filter:
+        q = q.filter(Photograph.processing_status == status_filter)
+    photos = q.order_by(Photograph.created_at.desc()).all()
+    return [_serialize_photo(p) for p in photos]
+
+
+@router.get("/photos/{photo_id}/file")
+def serve_photo_file(
+    photo_id: str,
+    thumb: bool = Query(default=False),
+    user: Profile | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photograph not found.")
+
+    path_str = photo.thumbnail_path if (thumb and photo.thumbnail_path) else photo.storage_path
+    p = Path(path_str)
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="Photograph file missing from storage.")
+    return FileResponse(p)
+
+
+@router.get("/photos/{photo_id}/download")
+def download_photo(photo_id: str, db: Session = Depends(get_db)):
+    photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photograph not found.")
+    p = Path(photo.storage_path)
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="File not found.")
+    return FileResponse(p, filename=photo.original_filename, media_type=photo.mime_type)
+
+
+@router.delete("/photos/{photo_id}", response_model=GenericMessage)
+def delete_photo(photo_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photograph not found.")
+    for path_str in (photo.storage_path, photo.thumbnail_path):
+        if path_str:
+            try:
+                Path(path_str).unlink(missing_ok=True)
+            except Exception:
+                pass
+    db.delete(photo)
+    db.commit()
+    return GenericMessage(message="Photograph deleted.")
+
+
+@router.get("/photos/{photo_id}/faces", response_model=list[FaceResponse])
+def list_photo_faces(photo_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    faces = db.query(DetectedFace).filter(DetectedFace.photograph_id == photo_id).all()
+    return [
+        FaceResponse(
+            id=f.id,
+            photograph_id=f.photograph_id,
+            bbox_x=f.bbox_x,
+            bbox_y=f.bbox_y,
+            bbox_w=f.bbox_w,
+            bbox_h=f.bbox_h,
+            confidence=f.confidence,
+            blur_score=f.blur_score,
+            quality_score=f.quality_score,
+            cluster_id=f.cluster_id,
+            label=f.label,
+        )
+        for f in faces
+    ]
+
+
+@router.post("/photos/{photo_id}/process")
+def process_single_photo_endpoint(
+    photo_id: str,
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photograph not found.")
+    result = process_single_photograph(db, photo)
+    return {"photo_id": photo_id, **result}
+
+
+@router.post("/events/{event_id}/process")
+async def process_event_batch(
+    event_id: str,
+    reprocess_all: bool = Query(default=False),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
+
+    q = db.query(Photograph).filter(Photograph.event_id == event_id)
+    if not reprocess_all:
+        q = q.filter(Photograph.processing_status.in_(["pending", "failed"]))
+    photos = q.all()
+    if not photos:
+        return {"message": "No photographs pending processing.", "job_id": None, "total": 0}
+
+    photo_ids = [p.id for p in photos]
+    job = ProcessingJob(
+        event_id=event_id,
+        job_type="face_processing",
+        status="queued",
+        total_items=len(photo_ids),
+        message=f"Queued {len(photo_ids)} photographs.",
+        created_by=user.id,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    asyncio.create_task(process_event_photos_job(job.id, event_id, photo_ids, user.id))
+    return {"job_id": job.id, "total": len(photo_ids), "status": "queued"}
+
+
+@router.get("/processing/{job_id}")
+def get_processing_job(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Processing job not found.")
+    return {
+        "id": job.id,
+        "event_id": job.event_id,
+        "job_type": job.job_type,
+        "status": job.status,
+        "total_items": job.total_items,
+        "processed_items": job.processed_items,
+        "failed_items": job.failed_items,
+        "message": job.message,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+    }
+
+
+@router.get("/events/{event_id}/jobs")
+def list_event_jobs(event_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    jobs = (
+        db.query(ProcessingJob)
+        .filter(ProcessingJob.event_id == event_id)
+        .order_by(ProcessingJob.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    return [
+        {
+            "id": j.id,
+            "job_type": j.job_type,
+            "status": j.status,
+            "total_items": j.total_items,
+            "processed_items": j.processed_items,
+            "failed_items": j.failed_items,
+            "message": j.message,
+            "created_at": j.created_at,
+        }
+        for j in jobs
+    ]

@@ -1,0 +1,175 @@
+import io
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from app.core.security import require_admin, generate_event_token
+from app.database.session import get_db
+from app.models.entities import Event, EventAccessToken, Photograph, DetectedFace, Profile
+from app.schemas.schemas import QRResponse, QRStatusUpdateRequest
+from app.services.qr_service import (
+    build_event_url,
+    generate_qr_png_bytes,
+    generate_qr_pdf_bytes,
+    save_qr_png,
+)
+
+router = APIRouter(tags=["QR Code Management"])
+
+
+def _get_or_create_token(event: Event, db: Session, user_id: str | None = None) -> EventAccessToken:
+    tok = (
+        db.query(EventAccessToken)
+        .filter(EventAccessToken.event_id == event.id)
+        .order_by(EventAccessToken.created_at.desc())
+        .first()
+    )
+    if not tok:
+        tok = EventAccessToken(
+            event_id=event.id,
+            token=generate_event_token(),
+            is_active=True,
+            created_by=user_id,
+        )
+        db.add(tok)
+        db.commit()
+        db.refresh(tok)
+    return tok
+
+
+def _serialize_qr(event: Event, tok: EventAccessToken) -> QRResponse:
+    url = build_event_url(tok.token)
+    return QRResponse(
+        event_id=event.id,
+        event_name=event.name,
+        event_code=event.event_code,
+        token=tok.token,
+        event_url=url,
+        is_active=tok.is_active,
+        scan_count=tok.scan_count,
+        qr_image_url=f"/api/events/{event.id}/qr/download?format=png",
+        created_at=tok.created_at,
+    )
+
+
+@router.post("/events/{event_id}/qr", response_model=QRResponse)
+def generate_or_regenerate_qr(
+    event_id: str,
+    regenerate: bool = Query(default=False),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
+
+    if regenerate:
+        db.query(EventAccessToken).filter(EventAccessToken.event_id == event.id).update({"is_active": False})
+        tok = EventAccessToken(
+            event_id=event.id,
+            token=generate_event_token(),
+            is_active=True,
+            created_by=user.id,
+        )
+        db.add(tok)
+        db.commit()
+        db.refresh(tok)
+    else:
+        tok = _get_or_create_token(event, db, user.id)
+
+    save_qr_png(event.id, build_event_url(tok.token))
+    return _serialize_qr(event, tok)
+
+
+@router.get("/events/{event_id}/qr", response_model=QRResponse)
+def get_event_qr(event_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
+    tok = _get_or_create_token(event, db, user.id)
+    return _serialize_qr(event, tok)
+
+
+@router.get("/events/{event_id}/qr/download")
+def download_event_qr(
+    event_id: str,
+    format: str = Query(default="png", pattern="^(png|pdf)$"),
+    db: Session = Depends(get_db),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
+    tok = _get_or_create_token(event, db)
+    url = build_event_url(tok.token)
+
+    if format == "pdf":
+        pdf_bytes = generate_qr_pdf_bytes(event.name, event.event_code, event.location, url)
+        return StreamingResponse(
+            io.BytesIO(pdf_bytes),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{event.event_code}-qr.pdf"'},
+        )
+
+    png_bytes = generate_qr_png_bytes(url)
+    return StreamingResponse(
+        io.BytesIO(png_bytes),
+        media_type="image/png",
+        headers={"Content-Disposition": f'inline; filename="{event.event_code}-qr.png"'},
+    )
+
+
+@router.patch("/events/{event_id}/qr/status", response_model=QRResponse)
+def update_qr_status(
+    event_id: str,
+    payload: QRStatusUpdateRequest,
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
+    tok = _get_or_create_token(event, db, user.id)
+    tok.is_active = payload.is_active
+    db.commit()
+    db.refresh(tok)
+    return _serialize_qr(event, tok)
+
+
+@router.get("/e/{event_token}")
+def resolve_event_by_token(event_token: str, db: Session = Depends(get_db)):
+    """Public endpoint hit when a customer scans an event QR code."""
+    tok = db.query(EventAccessToken).filter(EventAccessToken.token == event_token).first()
+    if not tok:
+        raise HTTPException(status_code=404, detail="Invalid or unrecognized QR code.")
+    if not tok.is_active:
+        raise HTTPException(status_code=410, detail="This QR code has been deactivated by the event organizer.")
+
+    event = db.query(Event).filter(Event.id == tok.event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Associated event not found.")
+    if not event.is_active:
+        raise HTTPException(status_code=410, detail="This event is currently inactive.")
+
+    tok.scan_count += 1
+    db.commit()
+
+    photo_count = db.query(Photograph).filter(Photograph.event_id == event.id).count()
+    face_count = db.query(DetectedFace).filter(DetectedFace.event_id == event.id).count()
+
+    return {
+        "event_id": event.id,
+        "event_code": event.event_code,
+        "name": event.name,
+        "description": event.description,
+        "location": event.location,
+        "category": event.category,
+        "event_date": event.event_date,
+        "access_type": event.access_type,
+        "requires_passcode": bool(event.access_type == "private" and event.access_passcode_hash),
+        "cover_image_url": f"/api/events/{event.id}/cover" if event.cover_image_path else None,
+        "photo_count": photo_count,
+        "face_count": face_count,
+        "is_active": event.is_active,
+        "qr_token": tok.token,
+        "scan_count": tok.scan_count,
+    }

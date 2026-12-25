@@ -1,0 +1,232 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+import numpy as np
+
+from app.core.security import require_admin
+from app.database.session import get_db
+from app.models.entities import (
+    DetectedFace,
+    FacialEmbedding,
+    Photograph,
+    FaceSearch,
+    FaceSearchResult,
+    ModelEvaluation,
+    Profile,
+)
+from app.schemas.schemas import EvaluationRunRequest
+from app.dmml.feature_extraction import get_face_pipeline
+from app.dmml.cosine_similarity import compute_similarity_histogram
+from app.dmml.kmeans_clustering import run_kmeans_analysis
+from app.dmml.evaluation import evaluate_labeled_embeddings
+
+router = APIRouter(prefix="/dmml", tags=["DMML Analytics & Evaluation"])
+
+
+@router.get("/model-info")
+def get_model_info():
+    return get_face_pipeline().get_model_info()
+
+
+@router.get("/analytics")
+def get_dmml_analytics(
+    event_id: str | None = Query(default=None),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    emb_q = db.query(FacialEmbedding)
+    face_q = db.query(DetectedFace)
+    photo_q = db.query(Photograph)
+    search_q = db.query(FaceSearch)
+    res_q = db.query(FaceSearchResult)
+
+    if event_id:
+        emb_q = emb_q.filter(FacialEmbedding.event_id == event_id)
+        face_q = face_q.filter(DetectedFace.event_id == event_id)
+        photo_q = photo_q.filter(Photograph.event_id == event_id)
+        search_q = search_q.filter(FaceSearch.event_id == event_id)
+        res_q = res_q.join(FaceSearch, FaceSearchResult.search_id == FaceSearch.id).filter(
+            FaceSearch.event_id == event_id
+        )
+
+    total_embeddings = emb_q.count()
+    total_faces = face_q.count()
+    total_photos = photo_q.count()
+    processed_photos = photo_q.filter(Photograph.processing_status.in_(["completed", "no_faces"])).count()
+    failed_photos = photo_q.filter(Photograph.processing_status == "failed").count()
+    no_face_photos = photo_q.filter(Photograph.processing_status == "no_faces").count()
+
+    proc_times = [
+        p.processing_time_ms for p in photo_q.filter(Photograph.processing_time_ms.is_not(None)).all()
+    ]
+    avg_proc_ms = round(float(np.mean(proc_times)), 2) if proc_times else 0.0
+
+    searches = search_q.all()
+    latencies = [s.latency_ms for s in searches if s.latency_ms is not None]
+    avg_knn_ms = round(float(np.mean(latencies)), 3) if latencies else 0.0
+
+    sims = [r.cosine_similarity for r in res_q.all()]
+    sim_histogram = compute_similarity_histogram(sims, bins=10)
+
+    # Cluster distribution from stored cluster_ids
+    clustered_faces = face_q.filter(DetectedFace.cluster_id.is_not(None)).all()
+    cluster_counts: dict[int, int] = {}
+    for f in clustered_faces:
+        cluster_counts[f.cluster_id] = cluster_counts.get(f.cluster_id, 0) + 1
+    cluster_dist = [
+        {"cluster_id": cid, "label": f"Cluster {cid + 1}", "count": cnt}
+        for cid, cnt in sorted(cluster_counts.items())
+    ]
+
+    labeled_count = face_q.filter(DetectedFace.label.is_not(None), DetectedFace.label != "").count()
+
+    return {
+        "model_info": get_face_pipeline().get_model_info(),
+        "total_embeddings": total_embeddings,
+        "total_detected_faces": total_faces,
+        "total_photographs": total_photos,
+        "processed_photographs": processed_photos,
+        "failed_photographs": failed_photos,
+        "no_face_photographs": no_face_photos,
+        "processing_success_rate": round((processed_photos / total_photos) * 100.0, 1) if total_photos > 0 else 0.0,
+        "avg_processing_time_ms": avg_proc_ms,
+        "total_searches": len(searches),
+        "avg_knn_latency_ms": avg_knn_ms,
+        "avg_similarity_score": round(float(np.mean(sims)), 4) if sims else None,
+        "num_clusters": len(cluster_counts),
+        "labeled_faces_count": labeled_count,
+        "similarity_distribution": sim_histogram,
+        "cluster_distribution": cluster_dist,
+    }
+
+
+@router.get("/clusters")
+def get_kmeans_clusters(
+    event_id: str | None = Query(default=None),
+    n_clusters: int | None = Query(default=None, ge=2, le=20),
+    persist: bool = Query(default=True),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(FacialEmbedding, DetectedFace).join(
+        DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id
+    )
+    if event_id:
+        q = q.filter(FacialEmbedding.event_id == event_id)
+    rows = q.all()
+
+    face_ids = [f.id for _, f in rows]
+    photo_ids = [f.photograph_id for _, f in rows]
+    embeddings = [e.embedding_json for e, _ in rows]
+
+    result = run_kmeans_analysis(
+        face_ids=face_ids,
+        photograph_ids=photo_ids,
+        embeddings=embeddings,
+        n_clusters=n_clusters,
+    )
+
+    if persist and result.get("assignments"):
+        for fid, cid in result["assignments"].items():
+            db.query(DetectedFace).filter(DetectedFace.id == fid).update({"cluster_id": cid})
+        db.commit()
+
+    # Don't bloat response with raw assignment map
+    result.pop("assignments", None)
+    return result
+
+
+@router.patch("/faces/{face_id}/label")
+def label_face(
+    face_id: str,
+    label: str = Query(..., min_length=1, max_length=100),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    face = db.query(DetectedFace).filter(DetectedFace.id == face_id).first()
+    if not face:
+        raise HTTPException(status_code=404, detail="Detected face not found.")
+    face.label = label.strip()
+    db.commit()
+    return {"face_id": face.id, "label": face.label}
+
+
+@router.get("/evaluation")
+def list_evaluations(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    evals = db.query(ModelEvaluation).order_by(ModelEvaluation.created_at.desc()).limit(20).all()
+    return [
+        {
+            "id": e.id,
+            "event_id": e.event_id,
+            "model_name": e.model_name,
+            "model_version": e.model_version,
+            "dataset_name": e.dataset_name,
+            "sample_count": e.sample_count,
+            "threshold": e.threshold,
+            "precision_score": e.precision_score,
+            "recall_score": e.recall_score,
+            "f1_score": e.f1_score,
+            "fmr": e.fmr,
+            "fnmr": e.fnmr,
+            "avg_latency_ms": e.avg_latency_ms,
+            "confusion_matrix": e.confusion_matrix_json,
+            "threshold_curve": e.threshold_curve_json,
+            "notes": e.notes,
+            "created_at": e.created_at,
+        }
+        for e in evals
+    ]
+
+
+@router.post("/evaluation/run")
+def run_evaluation(
+    payload: EvaluationRunRequest,
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = (
+        db.query(FacialEmbedding, DetectedFace)
+        .join(DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id)
+        .filter(DetectedFace.label.is_not(None), DetectedFace.label != "")
+    )
+    if payload.event_id:
+        q = q.filter(FacialEmbedding.event_id == payload.event_id)
+    rows = q.all()
+
+    embeddings = [e.embedding_json for e, _ in rows]
+    labels = [f.label or "" for _, f in rows]
+
+    metrics = evaluate_labeled_embeddings(embeddings, labels, threshold=payload.threshold)
+    if metrics.get("status") != "completed":
+        return metrics
+
+    pipeline = get_face_pipeline()
+    rec = ModelEvaluation(
+        event_id=payload.event_id,
+        model_name=pipeline.model_name,
+        model_version=pipeline.model_version,
+        dataset_name=payload.dataset_name,
+        sample_count=metrics["sample_count"],
+        threshold=metrics["threshold"],
+        precision_score=metrics["precision_score"],
+        recall_score=metrics["recall_score"],
+        f1_score=metrics["f1_score"],
+        fmr=metrics["fmr"],
+        fnmr=metrics["fnmr"],
+        avg_latency_ms=metrics["avg_latency_ms"],
+        confusion_matrix_json=metrics["confusion_matrix"],
+        threshold_curve_json=metrics["threshold_curve"],
+        notes=payload.notes,
+        created_by=user.id,
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+
+    return {
+        "id": rec.id,
+        "model_name": rec.model_name,
+        "model_version": rec.model_version,
+        "dataset_name": rec.dataset_name,
+        **metrics,
+        "created_at": rec.created_at,
+    }
