@@ -68,6 +68,11 @@ class Event(Base):
     visibility: Mapped[str] = mapped_column(String(32), default="published")  # draft | published | archived
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     access_passcode_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    allow_downloads: Mapped[bool] = mapped_column(Boolean, default=True)
+    allowed_email_domain: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    max_searches_per_ip: Mapped[int] = mapped_column(Integer, default=40)
+    retention_days: Mapped[int] = mapped_column(Integer, default=30)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -120,6 +125,10 @@ class Photograph(Base):
     width: Mapped[int | None] = mapped_column(Integer, nullable=True)
     height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sha256_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    perceptual_hash: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    is_near_duplicate: Mapped[bool] = mapped_column(Boolean, default=False)
+    duplicate_of_photo_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    quality_warnings: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     source: Mapped[str] = mapped_column(String(32), default="upload")
     drive_file_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     processing_status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
@@ -291,4 +300,29 @@ class Notification(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     level: Mapped[str] = mapped_column(String(32), default="info")
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuditLog(Base):
+    """Security audit trail for important organizer & system actions (no biometrics or secrets)."""
+    __tablename__ = "audit_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    actor_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True, index=True)
+    event_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("events.id", ondelete="SET NULL"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MatchFeedback(Base):
+    """Student-reported incorrect matches (no selfie or raw embedding stored)."""
+    __tablename__ = "match_feedback"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    search_id: Mapped[str] = mapped_column(String(36), ForeignKey("face_searches.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_id: Mapped[str] = mapped_column(String(36), ForeignKey("events.id", ondelete="CASCADE"), nullable=False, index=True)
+    photograph_id: Mapped[str] = mapped_column(String(36), ForeignKey("photographs.id", ondelete="CASCADE"), nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), default="Not me in this photo")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

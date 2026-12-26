@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Camera,
   Upload,
@@ -14,12 +15,25 @@ import {
   Calendar,
   AlertCircle,
   Lock,
+  AlertTriangle,
+  Flag,
+  Sparkles,
+  Images,
+  SlidersHorizontal,
+  CheckCircle2,
 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { api, assetUrl } from '../services/api';
 import { FaceSearchResponse, SearchResultItem } from '../types';
 import { useToast } from '../context/ToastContext';
+
+const SELFIE_WARNING_LABELS: Record<string, string> = {
+  low_resolution: 'Low resolution — try a higher-quality selfie.',
+  blurry: 'Image appears blurry — please hold the camera steady.',
+  dark_exposure: 'Image is too dark — improve your lighting.',
+  overexposed: 'Image is overexposed — avoid very bright backgrounds.',
+};
 
 interface PublicEventInfo {
   event_id: string;
@@ -29,12 +43,16 @@ interface PublicEventInfo {
   location?: string | null;
   category?: string | null;
   event_date?: string | null;
+  expires_at?: string | null;
   access_type: string;
   requires_passcode: boolean;
+  requires_email_domain?: string | null;
   cover_image_url?: string | null;
   photo_count: number;
   face_count: number;
   is_active: boolean;
+  allow_downloads: boolean;
+  retention_days: number;
   qr_token: string;
 }
 
@@ -46,13 +64,16 @@ export function EventAccessPage() {
 
   const [selfieFile, setSelfieFile] = useState<File | null>(null);
   const [selfiePreview, setSelfiePreview] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [consent, setConsent] = useState(false);
   const [passcode, setPasscode] = useState('');
-  const [threshold, setThreshold] = useState(0.42);
+  const [attendeeEmail, setAttendeeEmail] = useState('');
+  const [threshold, setThreshold] = useState(0.38);
   const [knnK, setKnnK] = useState(25);
   const [searching, setSearching] = useState(false);
   const [searchResult, setSearchResult] = useState<FaceSearchResponse | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [reportedIds, setReportedIds] = useState<Set<string>>(new Set());
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -60,17 +81,23 @@ export function EventAccessPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const { showToast } = useToast();
 
-  useEffect(() => {
+  const loadEvent = () => {
     if (!token) return;
     setLoading(true);
     api
-      .get<PublicEventInfo>(`/e/${token}`)
+      .get<PublicEventInfo>(`/e/${token}?t=${Date.now()}`, {
+        headers: { 'Cache-Control': 'no-cache' },
+      })
       .then((res) => {
         setEvent(res.data);
         setLoadError(null);
       })
       .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadEvent();
   }, [token]);
 
   useEffect(() => {
@@ -78,6 +105,18 @@ export function EventAccessPage() {
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+
+  // Keyboard navigation for lightbox
+  useEffect(() => {
+    if (lightboxIdx === null || !searchResult) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxIdx(null);
+      if (e.key === 'ArrowLeft' && lightboxIdx > 0) setLightboxIdx(lightboxIdx - 1);
+      if (e.key === 'ArrowRight' && lightboxIdx < searchResult.results.length - 1) setLightboxIdx(lightboxIdx + 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxIdx, searchResult]);
 
   const handleFilePick = (file: File | null) => {
     if (!file) return;
@@ -108,14 +147,17 @@ export function EventAccessPage() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob((blob) => {
-      if (blob) {
-        const f = new File([blob], 'selfie-capture.jpg', { type: 'image/jpeg' });
-        handleFilePick(f);
-      }
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      setCameraOpen(false);
-    }, 'image/jpeg', 0.92);
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          handleFilePick(new File([blob], 'selfie-capture.jpg', { type: 'image/jpeg' }));
+        }
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        setCameraOpen(false);
+      },
+      'image/jpeg',
+      0.92
+    );
   };
 
   const closeCamera = () => {
@@ -138,6 +180,7 @@ export function EventAccessPage() {
       fd.append('knn_k', String(knnK));
       fd.append('threshold', String(threshold));
       if (passcode) fd.append('passcode', passcode);
+      if (attendeeEmail) fd.append('attendee_email', attendeeEmail);
 
       const { data } = await api.post<FaceSearchResponse>('/face-search', fd);
       setSearchResult(data);
@@ -151,6 +194,20 @@ export function EventAccessPage() {
       showToast(err.message, 'error');
     } finally {
       setSearching(false);
+    }
+  };
+
+  const reportMismatch = async (photoId: string) => {
+    if (!searchResult || reportedIds.has(photoId)) return;
+    try {
+      await api.post(`/face-search/${searchResult.id}/report-mismatch`, {
+        photograph_id: photoId,
+        reason: 'Not me in this photo',
+      });
+      setReportedIds((prev) => new Set(prev).add(photoId));
+      showToast('Reported incorrect match. Thank you for helping calibrate the system!', 'success');
+    } catch (err: any) {
+      showToast(err.message, 'error');
     }
   };
 
@@ -175,305 +232,593 @@ export function EventAccessPage() {
     searchResult && lightboxIdx !== null ? searchResult.results[lightboxIdx] : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#09090b]">
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#09090b] relative overflow-x-hidden">
+      {/* Ambient background glow */}
+      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <div className="absolute -top-40 left-1/4 w-[600px] h-[600px] rounded-full bg-indigo-600/15 dark:bg-indigo-600/12 blur-[130px]" />
+        <div className="absolute top-1/3 -right-32 w-[500px] h-[500px] rounded-full bg-cyan-500/10 dark:bg-violet-600/10 blur-[130px]" />
+      </div>
+
       <Navbar />
 
-      <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-16 space-y-8">
         {loading ? (
-          <div className="card-surface h-64 animate-pulse bg-slate-200 dark:bg-zinc-900" />
+          <div className="space-y-6">
+            <div className="rounded-3xl h-56 animate-pulse bg-slate-200 dark:bg-zinc-900/80 border border-white/5" />
+            <div className="rounded-3xl h-96 animate-pulse bg-slate-200 dark:bg-zinc-900/80 border border-white/5" />
+          </div>
         ) : loadError || !event ? (
-          <div className="card-surface p-12 text-center space-y-3">
-            <AlertCircle className="w-10 h-10 mx-auto text-rose-500" />
-            <h2 className="text-xl font-bold">Event Unavailable</h2>
-            <p className="text-sm text-slate-500 max-w-md mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="rounded-3xl bg-white/80 dark:bg-zinc-900/70 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 p-14 text-center space-y-4 shadow-2xl"
+          >
+            <div className="w-16 h-16 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-8 h-8 text-rose-500" />
+            </div>
+            <h2 className="text-2xl font-display font-bold">Event Unavailable</h2>
+            <p className="text-sm text-slate-500 dark:text-zinc-400 max-w-md mx-auto leading-relaxed">
               {loadError || 'This QR code could not be matched to an active event.'}
             </p>
-            <Link to="/events" className="btn-primary text-sm inline-flex mt-2">
-              Browse Active Events
-            </Link>
-          </div>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button onClick={loadEvent} className="btn-primary text-sm">
+                Check Again
+              </button>
+              <Link to="/" className="btn-secondary text-sm">
+                Return Home
+              </Link>
+            </div>
+          </motion.div>
         ) : (
           <>
             {/* Event Hero Banner */}
-            <div className="card-surface overflow-hidden">
+            <motion.section
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+              className="relative rounded-3xl overflow-hidden bg-white/80 dark:bg-zinc-900/70 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 shadow-2xl shadow-indigo-950/10"
+            >
               <div className="grid md:grid-cols-12">
-                <div className="md:col-span-5 h-56 md:h-auto bg-gradient-to-br from-brand-600/30 to-indigo-950 relative">
+                {/* Visual cover / animated emblem */}
+                <div className="md:col-span-5 relative min-h-[210px] overflow-hidden bg-gradient-to-br from-indigo-950 via-brand-900 to-slate-950 flex items-center justify-center">
                   {event.cover_image_url ? (
-                    <img src={assetUrl(event.cover_image_url)} alt={event.name} className="w-full h-full object-cover" />
+                    <img
+                      src={assetUrl(event.cover_image_url)}
+                      alt={event.name}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-white/40">
-                      <ScanFace className="w-20 h-20" />
-                    </div>
+                    <>
+                      <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(99,102,241,0.35),transparent_65%)]" />
+                      <motion.div
+                        animate={{ scale: [1, 1.08, 1], opacity: [0.35, 0.65, 0.35] }}
+                        transition={{ duration: 3.5, repeat: Infinity, ease: 'easeInOut' }}
+                        className="absolute w-44 h-44 rounded-full border border-indigo-400/30"
+                      />
+                      <motion.div
+                        animate={{ scale: [1.1, 0.96, 1.1], opacity: [0.2, 0.45, 0.2] }}
+                        transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+                        className="absolute w-64 h-64 rounded-full border border-cyan-400/20"
+                      />
+                      <div className="relative z-10 w-20 h-20 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center shadow-xl">
+                        <ScanFace className="w-10 h-10 text-indigo-200" />
+                      </div>
+                    </>
                   )}
                 </div>
-                <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-center gap-3">
+
+                {/* Event Details */}
+                <div className="md:col-span-7 p-7 sm:p-9 flex flex-col justify-center gap-4">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded-full bg-brand-500/10 text-brand-600 dark:text-brand-400">
-                      {event.event_code}
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25">
+                      <Sparkles className="w-3 h-3" /> {event.event_code}
                     </span>
-                    <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 dark:bg-zinc-800">
-                      {event.category}
+                    {event.category && (
+                      <span className="text-[11px] font-medium px-3 py-1 rounded-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-300">
+                        {event.category}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live
                     </span>
                   </div>
-                  <h1 className="text-2xl sm:text-3xl font-display font-bold">{event.name}</h1>
-                  {event.description && <p className="text-sm text-slate-600 dark:text-zinc-400">{event.description}</p>}
-                  <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-slate-500 pt-1">
-                    {event.location && <span className="flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5" /> {event.location}</span>}
-                    {event.event_date && <span className="flex items-center gap-1.5"><Calendar className="w-3.5 h-3.5" /> {event.event_date}</span>}
-                    <span>{event.photo_count} photos indexed · {event.face_count} detected faces</span>
+
+                  <div>
+                    <h1 className="text-3xl sm:text-4xl font-display font-extrabold tracking-tight text-slate-900 dark:text-white">
+                      {event.name}
+                    </h1>
+                    {event.description && (
+                      <p className="text-sm sm:text-base text-slate-600 dark:text-zinc-400 mt-1.5 leading-relaxed">
+                        {event.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2.5 pt-1 text-xs">
+                    {event.location && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-zinc-950/70 border border-slate-200/70 dark:border-zinc-800 text-slate-600 dark:text-zinc-300">
+                        <MapPin className="w-3.5 h-3.5 text-indigo-400" /> {event.location}
+                      </span>
+                    )}
+                    {event.event_date && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-zinc-950/70 border border-slate-200/70 dark:border-zinc-800 text-slate-600 dark:text-zinc-300">
+                        <Calendar className="w-3.5 h-3.5 text-indigo-400" /> {event.event_date}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-zinc-950/70 border border-slate-200/70 dark:border-zinc-800 text-slate-600 dark:text-zinc-300">
+                      <Images className="w-3.5 h-3.5 text-cyan-400" />
+                      <strong>{event.photo_count}</strong> photos · <strong>{event.face_count}</strong> faces
+                    </span>
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.section>
 
             {/* Selfie Upload & Search Panel */}
-            <div className="card-surface p-6 sm:p-8 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <motion.section
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-3xl bg-white/80 dark:bg-zinc-900/70 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 p-6 sm:p-9 space-y-7 shadow-2xl shadow-indigo-950/10"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200/70 dark:border-white/5">
                 <div>
-                  <h2 className="text-xl font-display font-bold">Find My Photos</h2>
-                  <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400">
-                    Upload a clear front-facing selfie with only your face visible.
+                  <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
+                    <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-500 to-indigo-700 text-white flex items-center justify-center shadow-lg shadow-brand-600/30">
+                      <ScanFace className="w-5 h-5" />
+                    </span>
+                    Find My Photos
+                  </h2>
+                  <p className="text-sm text-slate-500 dark:text-zinc-400 mt-1">
+                    Upload or capture a clear front-facing selfie to retrieve your moments instantly.
                   </p>
                 </div>
-                <span className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Selfie deleted immediately after search
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3.5 py-1.5 rounded-full self-start sm:self-center">
+                  <ShieldCheck className="w-4 h-4 shrink-0" /> Selfie processed in memory & deleted immediately
                 </span>
               </div>
 
-              <div className="grid md:grid-cols-12 gap-6 items-start">
-                <div className="md:col-span-5">
-                  {selfiePreview ? (
-                    <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-zinc-800 bg-black aspect-square">
-                      <img src={selfiePreview} alt="Your selfie preview" className="w-full h-full object-cover" />
-                      <button
-                        onClick={() => {
-                          setSelfieFile(null);
-                          setSelfiePreview(null);
-                          setSearchResult(null);
-                        }}
-                        className="absolute top-3 right-3 p-2 rounded-full bg-black/70 text-white hover:bg-rose-600"
-                        title="Remove selfie"
+              <div className="grid lg:grid-cols-12 gap-8 items-start">
+                {/* Left: Selfie dropzone / preview */}
+                <div className="lg:col-span-5">
+                  <AnimatePresence mode="wait">
+                    {selfiePreview ? (
+                      <motion.div
+                        key="preview"
+                        initial={{ opacity: 0, scale: 0.94 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.94 }}
+                        transition={{ duration: 0.25 }}
+                        className="relative rounded-2xl overflow-hidden border border-indigo-500/40 bg-black aspect-square shadow-xl shadow-indigo-950/30"
                       >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="aspect-square rounded-2xl border-2 border-dashed border-slate-300 dark:border-zinc-700 flex flex-col items-center justify-center p-6 text-center gap-4">
-                      <div className="w-14 h-14 rounded-2xl bg-brand-500/10 text-brand-500 flex items-center justify-center">
-                        <ScanFace className="w-7 h-7" />
-                      </div>
-                      <p className="text-xs text-slate-500">JPG, PNG, or WebP · Single face recommended</p>
-                      <div className="flex flex-wrap justify-center gap-2">
-                        <button onClick={() => fileInputRef.current?.click()} className="btn-primary text-xs py-2 px-4">
-                          <Upload className="w-3.5 h-3.5" /> Upload Selfie
-                        </button>
-                        <button onClick={openCamera} className="btn-secondary text-xs py-2 px-4">
-                          <Camera className="w-3.5 h-3.5" /> Use Camera
-                        </button>
-                      </div>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        className="hidden"
-                        onChange={(e) => handleFilePick(e.target.files?.[0] || null)}
-                      />
-                    </div>
-                  )}
+                        <img src={selfiePreview} alt="Your selfie preview" className="w-full h-full object-cover" />
+
+                        {/* Animated laser scan line while searching */}
+                        {searching && (
+                          <div className="absolute inset-0 bg-indigo-950/40 backdrop-blur-[1px]">
+                            <motion.div
+                              initial={{ top: '0%' }}
+                              animate={{ top: ['0%', '96%', '0%'] }}
+                              transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                              className="absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-cyan-400 to-transparent shadow-[0_0_20px_rgba(34,211,238,0.9)]"
+                            />
+                            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/75 border border-cyan-400/40 text-cyan-300 text-xs font-mono whitespace-nowrap">
+                              Extracting embeddings...
+                            </div>
+                          </div>
+                        )}
+
+                        {!searching && (
+                          <button
+                            onClick={() => {
+                              setSelfieFile(null);
+                              setSelfiePreview(null);
+                              setSearchResult(null);
+                            }}
+                            className="absolute top-3 right-3 p-2 rounded-full bg-black/70 hover:bg-rose-600 text-white backdrop-blur-md transition-colors"
+                            title="Remove selfie"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="dropzone"
+                        initial={{ opacity: 0, scale: 0.96 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.96 }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragging(true);
+                        }}
+                        onDragLeave={() => setDragging(false)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragging(false);
+                          const f = e.dataTransfer.files?.[0];
+                          if (f) handleFilePick(f);
+                        }}
+                        className={`aspect-square rounded-2xl border-2 border-dashed transition-all duration-300 flex flex-col items-center justify-center p-6 text-center gap-5 ${
+                          dragging
+                            ? 'border-brand-500 bg-brand-500/10 scale-[1.01]'
+                            : 'border-slate-300 dark:border-zinc-700 hover:border-brand-500/70 bg-slate-50/50 dark:bg-zinc-950/40'
+                        }`}
+                      >
+                        <motion.div
+                          animate={{ y: [0, -5, 0] }}
+                          transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
+                          className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-500/20 to-indigo-600/20 border border-brand-500/30 text-brand-500 dark:text-brand-400 flex items-center justify-center shadow-lg shadow-brand-600/10"
+                        >
+                          <ScanFace className="w-8 h-8" />
+                        </motion.div>
+
+                        <div className="space-y-1">
+                          <p className="font-semibold text-sm text-slate-800 dark:text-white">
+                            Drop your selfie here
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-zinc-400">
+                            JPG, PNG, or WebP · Single clear face recommended
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap justify-center gap-2.5">
+                          <button onClick={() => fileInputRef.current?.click()} className="btn-primary text-xs py-2.5 px-4 shadow-lg shadow-brand-600/25">
+                            <Upload className="w-3.5 h-3.5" /> Upload Selfie
+                          </button>
+                          <button onClick={openCamera} className="btn-secondary text-xs py-2.5 px-4">
+                            <Camera className="w-3.5 h-3.5" /> Use Camera
+                          </button>
+                        </div>
+
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={(e) => handleFilePick(e.target.files?.[0] || null)}
+                        />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
-                <div className="md:col-span-7 space-y-5">
+                {/* Right: Controls & Consent */}
+                <div className="lg:col-span-7 space-y-6">
                   {event.requires_passcode && (
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1 flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5" /> Event Passcode Required
+                      <label className="block text-xs font-medium text-slate-600 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-brand-400" /> Event Access Password Required
                       </label>
                       <input
                         type="password"
                         value={passcode}
                         onChange={(e) => setPasscode(e.target.value)}
-                        placeholder="Enter the passcode shared by the organizer"
+                        placeholder="Enter the password shared by the organizer"
                         className="input-field"
                       />
                     </div>
                   )}
 
-                  <div className="grid sm:grid-cols-2 gap-4">
+                  {event.requires_email_domain && (
                     <div>
-                      <label className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
-                        <span>Cosine Similarity Threshold</span>
-                        <span className="font-mono text-brand-500">{threshold.toFixed(2)}</span>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-brand-400" /> Institution Email Required (@{event.requires_email_domain})
                       </label>
                       <input
-                        type="range"
-                        min={0.2}
-                        max={0.85}
-                        step={0.02}
-                        value={threshold}
-                        onChange={(e) => setThreshold(Number(e.target.value))}
-                        className="w-full accent-brand-600"
+                        type="email"
+                        value={attendeeEmail}
+                        onChange={(e) => setAttendeeEmail(e.target.value)}
+                        placeholder={`yourname@${event.requires_email_domain}`}
+                        className="input-field"
+                        required
                       />
                     </div>
-                    <div>
-                      <label className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
-                        <span>KNN Neighbors (K)</span>
-                        <span className="font-mono text-brand-500">{knnK}</span>
-                      </label>
-                      <input
-                        type="range"
-                        min={5}
-                        max={50}
-                        step={5}
-                        value={knnK}
-                        onChange={(e) => setKnnK(Number(e.target.value))}
-                        className="w-full accent-brand-600"
-                      />
+                  )}
+
+                  {/* Styled DMML controls */}
+                  <div className="rounded-2xl bg-slate-50/80 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 p-5 space-y-5">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
+                      DMML Search Parameters
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-5">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs font-medium">
+                          <span className="text-slate-600 dark:text-zinc-300">Cosine Threshold</span>
+                          <span className="font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                            {threshold.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={0.85}
+                          step={0.02}
+                          value={threshold}
+                          onChange={(e) => setThreshold(Number(e.target.value))}
+                          className="w-full h-2 rounded-lg appearance-none cursor-pointer bg-slate-200 dark:bg-zinc-800 accent-indigo-500"
+                        />
+                        <p className="text-[11px] text-slate-500">Angular distance cutoff (not a probability).</p>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs font-medium">
+                          <span className="text-slate-600 dark:text-zinc-300">KNN Neighbors (K)</span>
+                          <span className="font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                            {knnK}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={5}
+                          max={50}
+                          step={5}
+                          value={knnK}
+                          onChange={(e) => setKnnK(Number(e.target.value))}
+                          className="w-full h-2 rounded-lg appearance-none cursor-pointer bg-slate-200 dark:bg-zinc-800 accent-indigo-500"
+                        />
+                        <p className="text-[11px] text-slate-500">Max closest faces retrieved per search.</p>
+                      </div>
                     </div>
                   </div>
 
-                  <label className="flex items-start gap-3 p-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 cursor-pointer text-xs text-slate-600 dark:text-zinc-300">
+                  {/* Consent card */}
+                  <label
+                    className={`flex items-start gap-3.5 p-4 rounded-2xl border cursor-pointer transition-all text-xs leading-relaxed ${
+                      consent
+                        ? 'bg-emerald-500/10 border-emerald-500/35 text-slate-800 dark:text-zinc-100'
+                        : 'bg-slate-50/70 dark:bg-zinc-950/60 border-slate-200 dark:border-zinc-800 hover:border-indigo-500/40 text-slate-600 dark:text-zinc-300'
+                    }`}
+                  >
                     <input
                       type="checkbox"
                       checked={consent}
                       onChange={(e) => setConsent(e.target.checked)}
-                      className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
                     />
                     <span>
-                      <strong>Biometric Processing Consent:</strong> I consent to temporary extraction of facial features from my selfie solely to find matching photos in <em>{event.name}</em>. My selfie is processed in memory and not stored.
+                      <strong className="text-slate-900 dark:text-white">Biometric Processing Consent:</strong> I consent to temporary extraction of facial features from my selfie solely to find matching photos in <em>{event.name}</em>. My selfie is processed strictly in memory and never stored.
                     </span>
                   </label>
 
-                  <button
+                  {/* Primary Action Button */}
+                  <motion.button
+                    whileHover={selfieFile && consent && !searching ? { scale: 1.02 } : {}}
+                    whileTap={selfieFile && consent && !searching ? { scale: 0.98 } : {}}
                     onClick={handleSearch}
                     disabled={!selfieFile || !consent || searching}
-                    className="btn-primary w-full sm:w-auto px-8 py-3 text-sm"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-2xl px-8 py-3.5 text-sm font-semibold text-white bg-gradient-to-r from-brand-600 via-indigo-600 to-violet-600 hover:from-brand-500 hover:to-violet-500 shadow-lg shadow-indigo-600/30 disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none transition-all"
                   >
-                    <ScanFace className="w-4 h-4" />
-                    {searching ? 'Searching with KNN & Cosine Similarity...' : 'Find My Photos'}
-                  </button>
+                    <ScanFace className={`w-4 h-4 ${searching ? 'animate-pulse' : ''}`} />
+                    {searching ? 'Matching Faces with KNN...' : 'Find My Photos'}
+                  </motion.button>
                 </div>
               </div>
-            </div>
+            </motion.section>
 
-            {/* Search Results Gallery */}
-            {searchResult && (
-              <div className="space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
-                    <h2 className="text-xl font-display font-bold">
-                      Matching Photographs ({searchResult.matched_count})
-                    </h2>
-                    <p className="text-xs text-slate-500 font-mono">
-                      Model: {searchResult.model_name} · Candidates: {searchResult.total_candidates} · Latency: {searchResult.latency_ms?.toFixed(2)} ms · Cosine ≥ {searchResult.similarity_threshold}
-                    </p>
-                  </div>
-                  {searchResult.matched_count > 0 && (
-                    <button onClick={downloadZip} className="btn-primary text-sm">
-                      <Archive className="w-4 h-4" /> Download All as ZIP
-                    </button>
+            {/* Results Gallery */}
+            <AnimatePresence>
+              {searchResult && (
+                <motion.section
+                  initial={{ opacity: 0, y: 24 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.45 }}
+                  className="space-y-5"
+                >
+                  {searchResult.selfie_warnings && searchResult.selfie_warnings.length > 0 && (
+                    <div className="rounded-2xl px-5 py-3.5 bg-amber-500/10 border border-amber-500/25 space-y-1">
+                      <p className="text-xs font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4" /> Selfie quality notices:
+                      </p>
+                      {searchResult.selfie_warnings.map((w) => (
+                        <p key={w} className="text-xs text-amber-700 dark:text-amber-300 pl-5">
+                          {SELFIE_WARNING_LABELS[w] || w}
+                        </p>
+                      ))}
+                    </div>
                   )}
-                </div>
 
-                {searchResult.results.length === 0 ? (
-                  <div className="card-surface p-10 text-center space-y-2">
-                    <p className="font-semibold">No photos met the similarity threshold ({searchResult.similarity_threshold}).</p>
-                    <p className="text-xs text-slate-500">
-                      Try lowering the threshold slightly or uploading a brighter, front-facing selfie.
-                    </p>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-2xl font-display font-bold flex items-center gap-2">
+                        <CheckCircle2 className="w-6 h-6 text-emerald-500" />
+                        Matching Photographs ({searchResult.matched_count})
+                      </h2>
+                      <p className="text-xs text-slate-500 font-mono mt-0.5">
+                        {searchResult.model_name} · {searchResult.total_candidates} candidates · {searchResult.latency_ms?.toFixed(2)} ms · cosine ≥ {searchResult.similarity_threshold}
+                      </p>
+                    </div>
+                    {searchResult.matched_count > 0 && searchResult.allow_downloads && (
+                      <button onClick={downloadZip} className="btn-primary text-sm shadow-lg shadow-brand-600/25">
+                        <Archive className="w-4 h-4" /> Download All as ZIP
+                      </button>
+                    )}
                   </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                    {searchResult.results.map((item, idx) => (
-                      <div key={item.photograph_id} className="card-surface overflow-hidden group">
-                        <div
-                          className="relative h-52 bg-slate-100 dark:bg-zinc-950 cursor-pointer"
-                          onClick={() => setLightboxIdx(idx)}
+
+                  {searchResult.results.length === 0 ? (
+                    <div className="rounded-3xl bg-white/80 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800 p-12 text-center space-y-2">
+                      <p className="font-semibold text-base">
+                        No photos met the similarity threshold ({searchResult.similarity_threshold}).
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Try adjusting the cosine threshold slider or uploading a brighter, front-facing selfie.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                      {searchResult.results.map((item, idx) => (
+                        <motion.div
+                          key={item.photograph_id}
+                          initial={{ opacity: 0, y: 18, scale: 0.96 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          transition={{ duration: 0.35, delay: Math.min(idx * 0.05, 0.4) }}
+                          className="rounded-2xl overflow-hidden bg-white dark:bg-zinc-900/80 border border-slate-200 dark:border-white/10 group hover:border-indigo-500/50 hover:shadow-xl hover:shadow-indigo-950/20 transition-all"
                         >
-                          <img
-                            src={assetUrl(item.thumbnail_url)}
-                            alt={item.original_filename}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                          <span className="absolute top-2 left-2 text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-black/70 text-white backdrop-blur">
-                            cos {item.cosine_similarity.toFixed(3)}
-                          </span>
-                        </div>
-                        <div className="p-3 flex items-center justify-between gap-2">
-                          <span className="text-xs truncate text-slate-600 dark:text-zinc-300">#{item.rank} {item.original_filename}</span>
-                          <a
-                            href={assetUrl(`/api/photos/${item.photograph_id}/download`)}
-                            download={item.original_filename}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-brand-500 shrink-0"
-                            title="Download"
+                          <div
+                            className="relative h-52 bg-slate-100 dark:bg-zinc-950 cursor-pointer overflow-hidden"
+                            onClick={() => setLightboxIdx(idx)}
                           >
-                            <Download className="w-4 h-4" />
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+                            <img
+                              src={assetUrl(item.thumbnail_url)}
+                              alt={item.original_filename}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
+                            <span className="absolute top-2.5 left-2.5 text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-black/70 border border-white/15 text-white backdrop-blur-md">
+                              cos {item.cosine_similarity.toFixed(3)}
+                            </span>
+                            <span className="absolute top-2.5 right-2.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-600/90 text-white backdrop-blur-md">
+                              #{item.rank}
+                            </span>
+                          </div>
+                          <div className="p-3 flex items-center justify-between gap-2">
+                            <span className="text-xs truncate text-slate-600 dark:text-zinc-300">
+                              {item.original_filename}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                onClick={() => reportMismatch(item.photograph_id)}
+                                disabled={reportedIds.has(item.photograph_id)}
+                                className={`p-1.5 rounded-lg transition-colors ${
+                                  reportedIds.has(item.photograph_id)
+                                    ? 'text-emerald-500 opacity-70 cursor-default'
+                                    : 'text-slate-400 hover:text-rose-500 hover:bg-rose-500/10'
+                                }`}
+                                title={reportedIds.has(item.photograph_id) ? 'Reported' : 'Report incorrect match'}
+                              >
+                                <Flag className="w-3.5 h-3.5" />
+                              </button>
+                              {item.download_url && (
+                                <a
+                                  href={assetUrl(item.download_url)}
+                                  download={item.original_filename}
+                                  className="p-1.5 rounded-lg hover:bg-indigo-500/10 text-brand-500"
+                                  title="Download"
+                                >
+                                  <Download className="w-4 h-4" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        </motion.div>
+                      ))}
+                    </div>
+                  )}
+                </motion.section>
+              )}
+            </AnimatePresence>
           </>
         )}
-      </div>
+      </main>
 
       {/* Camera Modal */}
-      {cameraOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="card-surface max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold">Capture Selfie</h3>
-              <button onClick={closeCamera} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            <video ref={videoRef} autoPlay playsInline className="w-full rounded-xl bg-black aspect-video object-cover" />
-            <button onClick={capturePhoto} className="btn-primary w-full">
-              <Camera className="w-4 h-4" /> Capture Photo
-            </button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {cameraOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              className="rounded-3xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-white/10 max-w-md w-full p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-base flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-indigo-400" /> Capture Selfie
+                </h3>
+                <button onClick={closeCamera} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <video ref={videoRef} autoPlay playsInline className="w-full rounded-2xl bg-black aspect-video object-cover" />
+              <button onClick={capturePhoto} className="btn-primary w-full py-3">
+                <Camera className="w-4 h-4" /> Capture Photo
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Lightbox Modal */}
-      {activePhoto && lightboxIdx !== null && searchResult && (
-        <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
-          <button onClick={() => setLightboxIdx(null)} className="absolute top-5 right-5 p-2 rounded-full bg-white/10 text-white hover:bg-white/20">
-            <X className="w-6 h-6" />
-          </button>
-          {lightboxIdx > 0 && (
+      <AnimatePresence>
+        {activePhoto && lightboxIdx !== null && searchResult && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex items-center justify-center p-4"
+            onClick={() => setLightboxIdx(null)}
+          >
             <button
-              onClick={() => setLightboxIdx(lightboxIdx - 1)}
-              className="absolute left-4 p-2 rounded-full bg-white/10 text-white hover:bg-white/20"
+              onClick={() => setLightboxIdx(null)}
+              className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors"
             >
-              <ChevronLeft className="w-6 h-6" />
+              <X className="w-6 h-6" />
             </button>
-          )}
-          <div className="max-w-4xl w-full flex flex-col items-center gap-4">
-            <img src={assetUrl(activePhoto.image_url)} alt="" className="max-h-[78vh] rounded-xl object-contain" />
-            <div className="flex items-center gap-4 text-white text-sm">
-              <span className="font-mono text-xs text-slate-300">
-                Rank #{activePhoto.rank} · Cosine {activePhoto.cosine_similarity.toFixed(4)}
-              </span>
-              <a
-                href={assetUrl(`/api/photos/${activePhoto.photograph_id}/download`)}
-                download={activePhoto.original_filename}
-                className="btn-primary text-xs py-2"
+            {lightboxIdx > 0 && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIdx(lightboxIdx - 1);
+                }}
+                className="absolute left-4 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors"
               >
-                <Download className="w-4 h-4" /> Download
-              </a>
-            </div>
-          </div>
-          {lightboxIdx < searchResult.results.length - 1 && (
-            <button
-              onClick={() => setLightboxIdx(lightboxIdx + 1)}
-              className="absolute right-4 p-2 rounded-full bg-white/10 text-white hover:bg-white/20"
+                <ChevronLeft className="w-6 h-6" />
+              </button>
+            )}
+            <motion.div
+              key={activePhoto.photograph_id}
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.22 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-4xl w-full flex flex-col items-center gap-4"
             >
-              <ChevronRight className="w-6 h-6" />
-            </button>
-          )}
-        </div>
-      )}
+              <img src={assetUrl(activePhoto.image_url)} alt="" className="max-h-[76vh] rounded-2xl object-contain shadow-2xl" />
+              <div className="flex flex-wrap items-center justify-center gap-3 text-white text-sm">
+                <span className="font-mono text-xs px-3 py-1.5 rounded-full bg-white/10 border border-white/15">
+                  Rank #{activePhoto.rank} · cosine {activePhoto.cosine_similarity.toFixed(4)}
+                </span>
+                {activePhoto.download_url && (
+                  <a
+                    href={assetUrl(activePhoto.download_url)}
+                    download={activePhoto.original_filename}
+                    className="btn-primary text-xs py-2"
+                  >
+                    <Download className="w-4 h-4" /> Download
+                  </a>
+                )}
+                <button
+                  onClick={() => reportMismatch(activePhoto.photograph_id)}
+                  disabled={reportedIds.has(activePhoto.photograph_id)}
+                  className="btn-secondary text-xs py-2"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  {reportedIds.has(activePhoto.photograph_id) ? 'Reported' : 'Not me?'}
+                </button>
+              </div>
+            </motion.div>
+            {lightboxIdx < searchResult.results.length - 1 && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIdx(lightboxIdx + 1);
+                }}
+                className="absolute right-4 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <Footer />
     </div>

@@ -22,8 +22,8 @@ backend/storage/temp/
 backend/storage/covers/
 backend/storage/qr/
 
-# Large ONNX weights (re-downloaded from OpenCV Zoo if missing)
-backend/app/dmml/models/*.onnx
+# Keep YuNet + SFace ONNX models tracked for Railway Docker builds
+!backend/app/dmml/models/*.onnx
 
 # OS & editor
 .DS_Store

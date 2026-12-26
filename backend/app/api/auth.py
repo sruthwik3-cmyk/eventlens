@@ -1,5 +1,9 @@
 import re
-from fastapi import APIRouter, Depends, HTTPException, status
+import secrets
+from urllib.parse import urlencode
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -9,6 +13,7 @@ from app.core.security import (
     create_access_token,
     get_current_user,
     require_admin,
+    log_audit_event,
 )
 from app.database.session import get_db
 from app.models.entities import Profile, Organization, FaceSearch, Notification, utcnow
@@ -186,3 +191,121 @@ def mark_notification_read(
     n.is_read = True
     db.commit()
     return {"message": "Marked as read."}
+
+
+# ---------- Continue with Google (OAuth 2.0) for Organizers ----------
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
+
+
+@router.get("/google/start")
+def google_login_start():
+    if not settings.google_drive_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Google Sign-In is not configured. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to backend/.env.",
+        )
+    redirect_uri = f"{settings.BACKEND_BASE_URL.rstrip('/')}/api/auth/google/callback"
+    params = {
+        "client_id": settings.GOOGLE_CLIENT_ID,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "access_type": "online",
+        "prompt": "select_account",
+    }
+    return {
+        "auth_url": f"{GOOGLE_AUTH_URL}?{urlencode(params)}",
+        "redirect_uri": redirect_uri,
+    }
+
+
+@router.get("/google/callback")
+async def google_login_callback(
+    code: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    fe_login = f"{settings.FRONTEND_BASE_URL.rstrip('/')}/admin/login"
+    if error or not code:
+        msg = error or "Google authorization was cancelled."
+        return RedirectResponse(url=f"{fe_login}?{urlencode({'google_error': msg})}")
+
+    redirect_uri = f"{settings.BACKEND_BASE_URL.rstrip('/')}/api/auth/google/callback"
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            tok_resp = await client.post(
+                GOOGLE_TOKEN_URL,
+                data={
+                    "code": code,
+                    "client_id": settings.GOOGLE_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+            )
+            if tok_resp.status_code != 200:
+                return RedirectResponse(
+                    url=f"{fe_login}?{urlencode({'google_error': 'Google token exchange failed. Check Authorized Redirect URI.'})}"
+                )
+            access_token = tok_resp.json()["access_token"]
+
+            info_resp = await client.get(
+                GOOGLE_USERINFO_URL,
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            if info_resp.status_code != 200:
+                return RedirectResponse(
+                    url=f"{fe_login}?{urlencode({'google_error': 'Could not read your Google profile.'})}"
+                )
+            info = info_resp.json()
+    except Exception:
+        return RedirectResponse(
+            url=f"{fe_login}?{urlencode({'google_error': 'Network error while contacting Google.'})}"
+        )
+
+    email = (info.get("email") or "").strip().lower()
+    if not email or not info.get("email_verified", False):
+        return RedirectResponse(
+            url=f"{fe_login}?{urlencode({'google_error': 'Your Google email must be verified to sign in.'})}"
+        )
+
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if user:
+        if not user.is_active:
+            return RedirectResponse(
+                url=f"{fe_login}?{urlencode({'google_error': 'This organizer account is deactivated.'})}"
+            )
+        if user.role != "admin":
+            return RedirectResponse(
+                url=f"{fe_login}?{urlencode({'google_error': 'This Google account is not registered as an organizer.'})}"
+            )
+    else:
+        # Preserve strict security: only allow auto-create on first-run bootstrap
+        existing_admins = db.query(Profile).filter(Profile.role == "admin").count()
+        if existing_admins > 0:
+            return RedirectResponse(
+                url=f"{fe_login}?{urlencode({'google_error': f'No organizer account found for {email}. Register first with your Organizer Invite Code.'})}"
+            )
+        user = Profile(
+            full_name=info.get("name") or email.split("@")[0],
+            email=email,
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            role="admin",
+            avatar_url=info.get("picture"),
+            email_verified=True,
+            is_active=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+    jwt_token = create_access_token(user.id, user.role, user.email)
+    log_audit_event(
+        db,
+        action="GOOGLE_LOGIN_SUCCESS",
+        summary=f"Organizer signed in with Google ({user.email})",
+        actor_id=user.id,
+    )
+    return RedirectResponse(url=f"{fe_login}?{urlencode({'google_token': jwt_token})}")

@@ -1,15 +1,21 @@
 import asyncio
+import gc
 import time
 import logging
 from sqlalchemy.orm import Session
 
 from app.database.session import SessionLocal
 from app.models.entities import Photograph, DetectedFace, FacialEmbedding, ProcessingJob, Notification, utcnow
-from app.dmml.face_detection import load_image_bgr
+from app.dmml.face_detection import load_image_bgr, decode_image_bytes
 from app.dmml.feature_extraction import get_face_pipeline
+from app.services.storage_service import assess_image_quality
+from app.services.supabase_service import download_photo_bytes_from_supabase
 from app.services.ws_manager import ws_manager
+import cv2
+import numpy as np
 
 logger = logging.getLogger(__name__)
+_processing_semaphore = asyncio.Semaphore(1)
 
 
 def process_single_photograph(db: Session, photo: Photograph) -> dict:
@@ -23,10 +29,15 @@ def process_single_photograph(db: Session, photo: Photograph) -> dict:
     db.commit()
 
     try:
-        img_bgr = load_image_bgr(photo.storage_path)
+        if photo.storage_path and photo.storage_path.startswith("events/"):
+            raw_bytes = download_photo_bytes_from_supabase(photo.storage_path)
+            img_bgr = decode_image_bytes(raw_bytes) if raw_bytes else None
+            del raw_bytes
+        else:
+            img_bgr = load_image_bgr(photo.storage_path)
         if img_bgr is None:
             photo.processing_status = "failed"
-            photo.processing_error = "Could not decode image file."
+            photo.processing_error = "Could not load or decode image file from storage."
             photo.processing_time_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             db.commit()
             return {"status": "failed", "face_count": 0, "error": photo.processing_error}
@@ -34,6 +45,13 @@ def process_single_photograph(db: Session, photo: Photograph) -> dict:
         pipeline = get_face_pipeline()
         regions, blur_global = pipeline.detect_and_extract(img_bgr)
         photo.blur_score = blur_global
+        h_img, w_img = img_bgr.shape[:2]
+        gray_mean = float(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY).mean())
+        del img_bgr
+        warnings = assess_image_quality(w_img, h_img, blur_global, gray_mean)
+        if len(regions) == 0:
+            warnings.append("no_faces")
+        photo.quality_warnings = warnings
 
         # Clear old detections if re-processing
         db.query(DetectedFace).filter(DetectedFace.photograph_id == photo.id).delete()
@@ -79,6 +97,15 @@ def process_single_photograph(db: Session, photo: Photograph) -> dict:
             "processing_time_ms": photo.processing_time_ms,
             "model_name": pipeline.model_name,
         }
+    except MemoryError:
+        logger.error("Out of memory while processing photo %s", photo.id)
+        db.rollback()
+        gc.collect()
+        photo.processing_status = "failed"
+        photo.processing_error = "Image too large for container memory limit (512 MB). Upload a smaller resolution photo."
+        photo.processing_time_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        db.commit()
+        return {"status": "failed", "face_count": 0, "error": photo.processing_error}
     except Exception as exc:
         logger.exception("Face processing failed for photo %s", photo.id)
         db.rollback()
@@ -121,27 +148,33 @@ async def process_event_photos_job(job_id: str, event_id: str, photo_ids: list[s
         })
 
         total_faces = 0
-        for idx, photo in enumerate(photos, start=1):
-            result = await asyncio.to_thread(process_single_photograph, db, photo)
-            job.processed_items = idx
-            if result["status"] == "failed":
-                job.failed_items += 1
-            total_faces += result.get("face_count", 0)
-            job.updated_at = utcnow()
-            db.commit()
+        batch_size = 5
+        async with _processing_semaphore:
+            for start in range(0, len(photos), batch_size):
+                batch = photos[start:start + batch_size]
+                for offset, photo in enumerate(batch):
+                    idx = start + offset + 1
+                    result = await asyncio.to_thread(process_single_photograph, db, photo)
+                    job.processed_items = idx
+                    if result["status"] == "failed":
+                        job.failed_items += 1
+                    total_faces += result.get("face_count", 0)
+                    job.updated_at = utcnow()
+                    db.commit()
 
-            await ws_manager.broadcast_event(event_id, {
-                "type": "processing_progress",
-                "job_id": job.id,
-                "event_id": event_id,
-                "photo_id": photo.id,
-                "status": "running",
-                "total": job.total_items,
-                "processed": job.processed_items,
-                "failed": job.failed_items,
-                "faces_found": total_faces,
-                "last_photo_status": result["status"],
-            })
+                    await ws_manager.broadcast_event(event_id, {
+                        "type": "processing_progress",
+                        "job_id": job.id,
+                        "event_id": event_id,
+                        "photo_id": photo.id,
+                        "status": "running",
+                        "total": job.total_items,
+                        "processed": job.processed_items,
+                        "failed": job.failed_items,
+                        "faces_found": total_faces,
+                        "last_photo_status": result["status"],
+                    })
+                gc.collect()
 
         job.status = "completed"
         job.message = f"Processed {job.processed_items} photos. Detected {total_faces} faces ({job.failed_items} failed)."
@@ -168,6 +201,15 @@ async def process_event_photos_job(job_id: str, event_id: str, photo_ids: list[s
             "faces_found": total_faces,
             "message": job.message,
         })
+    except MemoryError:
+        logger.error("Out of memory while processing photo %s", photo.id)
+        db.rollback()
+        gc.collect()
+        photo.processing_status = "failed"
+        photo.processing_error = "Image too large for container memory limit (512 MB). Upload a smaller resolution photo."
+        photo.processing_time_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        db.commit()
+        return {"status": "failed", "face_count": 0, "error": photo.processing_error}
     except Exception as exc:
         logger.exception("Processing job %s crashed", job_id)
         db.rollback()

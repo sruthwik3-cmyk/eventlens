@@ -10,6 +10,7 @@ from app.models.entities import (
     Photograph,
     FaceSearch,
     FaceSearchResult,
+    MatchFeedback,
     ModelEvaluation,
     Profile,
 )
@@ -17,6 +18,7 @@ from app.schemas.schemas import EvaluationRunRequest
 from app.dmml.feature_extraction import get_face_pipeline
 from app.dmml.cosine_similarity import compute_similarity_histogram
 from app.dmml.kmeans_clustering import run_kmeans_analysis
+from app.dmml.knn_search import CandidateFace, benchmark_search_methods
 from app.dmml.evaluation import evaluate_labeled_embeddings
 
 router = APIRouter(prefix="/dmml", tags=["DMML Analytics & Evaluation"])
@@ -78,6 +80,11 @@ def get_dmml_analytics(
     ]
 
     labeled_count = face_q.filter(DetectedFace.label.is_not(None), DetectedFace.label != "").count()
+    mismatch_q = db.query(MatchFeedback)
+    if event_id:
+        mismatch_q = mismatch_q.filter(MatchFeedback.event_id == event_id)
+    mismatch_reports = mismatch_q.count()
+    near_dup_count = photo_q.filter(Photograph.is_near_duplicate.is_(True)).count()
 
     return {
         "model_info": get_face_pipeline().get_model_info(),
@@ -87,6 +94,8 @@ def get_dmml_analytics(
         "processed_photographs": processed_photos,
         "failed_photographs": failed_photos,
         "no_face_photographs": no_face_photos,
+        "near_duplicate_count": near_dup_count,
+        "mismatch_reports_count": mismatch_reports,
         "processing_success_rate": round((processed_photos / total_photos) * 100.0, 1) if total_photos > 0 else 0.0,
         "avg_processing_time_ms": avg_proc_ms,
         "total_searches": len(searches),
@@ -148,6 +157,37 @@ def label_face(
     face.label = label.strip()
     db.commit()
     return {"face_id": face.id, "label": face.label}
+
+
+@router.post("/benchmark")
+def benchmark_brute_force_vs_knn(
+    event_id: str | None = Query(default=None),
+    k: int = Query(default=20, ge=1, le=100),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Compare real Brute-force cosine dot-product vs. scikit-learn KNN on stored embeddings."""
+    q = db.query(FacialEmbedding, DetectedFace).join(
+        DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id
+    )
+    if event_id:
+        q = q.filter(FacialEmbedding.event_id == event_id)
+    rows = q.all()
+
+    if len(rows) < 2:
+        return {
+            "status": "insufficient_data",
+            "message": "At least 2 stored facial embeddings are required to run the Brute-force vs. KNN benchmark.",
+            "candidate_count": len(rows),
+        }
+
+    candidates = [
+        CandidateFace(detected_face_id=f.id, photograph_id=f.photograph_id, embedding=e.embedding_json)
+        for e, f in rows
+    ]
+    query_emb = candidates[0].embedding
+    result = benchmark_search_methods(query_emb, candidates, k=min(k, len(candidates)), threshold=0.0)
+    return {"status": "completed", **result}
 
 
 @router.get("/evaluation")

@@ -58,6 +58,11 @@ class EventCreateRequest(BaseModel):
     access_type: str = Field(default="public", pattern="^(public|private)$")
     visibility: str = Field(default="published", pattern="^(draft|published|archived)$")
     passcode: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    allow_downloads: bool = True
+    allowed_email_domain: Optional[str] = None
+    max_searches_per_ip: int = Field(default=40, ge=1, le=500)
+    retention_days: int = Field(default=30, ge=1, le=3650)
 
 
 class EventUpdateRequest(BaseModel):
@@ -72,6 +77,11 @@ class EventUpdateRequest(BaseModel):
     visibility: Optional[str] = Field(None, pattern="^(draft|published|archived)$")
     is_active: Optional[bool] = None
     passcode: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    allow_downloads: Optional[bool] = None
+    allowed_email_domain: Optional[str] = None
+    max_searches_per_ip: Optional[int] = Field(None, ge=1, le=500)
+    retention_days: Optional[int] = Field(None, ge=1, le=3650)
 
 
 class EventResponse(BaseModel):
@@ -88,6 +98,12 @@ class EventResponse(BaseModel):
     access_type: str
     visibility: str
     is_active: bool
+    has_passcode: bool = False
+    expires_at: Optional[datetime] = None
+    allow_downloads: bool = True
+    allowed_email_domain: Optional[str] = None
+    max_searches_per_ip: int = 40
+    retention_days: int = 30
     photo_count: int = 0
     processed_count: int = 0
     face_count: int = 0
@@ -116,6 +132,9 @@ class PhotographResponse(BaseModel):
     face_count: int
     processing_time_ms: Optional[float] = None
     blur_score: Optional[float] = None
+    is_near_duplicate: bool = False
+    duplicate_of_photo_id: Optional[str] = None
+    quality_warnings: Optional[List[str]] = None
     created_at: datetime
 
 
@@ -163,6 +182,7 @@ class SearchResultItem(BaseModel):
     height: Optional[int] = None
     face_count: int
     detected_face_id: Optional[str] = None
+    download_url: Optional[str] = None
 
 
 class FaceSearchResponse(BaseModel):
@@ -179,6 +199,8 @@ class FaceSearchResponse(BaseModel):
     latency_ms: Optional[float] = None
     error_message: Optional[str] = None
     selfie_deleted: bool
+    selfie_warnings: List[str] = []
+    allow_downloads: bool = True
     created_at: datetime
     results: List[SearchResultItem] = []
 

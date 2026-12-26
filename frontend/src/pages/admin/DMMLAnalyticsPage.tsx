@@ -13,7 +13,7 @@ import {
   Line,
   Cell,
 } from 'recharts';
-import { Play, Layers, Activity, FlaskConical } from 'lucide-react';
+import { Play, Layers, Activity, FlaskConical, Gauge } from 'lucide-react';
 import { api } from '../../services/api';
 import { EventItem } from '../../types';
 import { useToast } from '../../context/ToastContext';
@@ -26,11 +26,31 @@ export function DMMLAnalyticsPage() {
   const [analytics, setAnalytics] = useState<any>(null);
   const [clusters, setClusters] = useState<any>(null);
   const [evaluations, setEvaluations] = useState<any[]>([]);
+  const [benchmark, setBenchmark] = useState<any>(null);
   const [kValue, setKValue] = useState<number>(3);
   const [evalThreshold, setEvalThreshold] = useState<number>(0.55);
   const [runningCluster, setRunningCluster] = useState(false);
   const [runningEval, setRunningEval] = useState(false);
+  const [runningBench, setRunningBench] = useState(false);
   const { showToast } = useToast();
+
+  const runBenchmark = async () => {
+    setRunningBench(true);
+    try {
+      const q = eventId ? `?event_id=${eventId}&k=20` : '?k=20';
+      const { data } = await api.post(`/dmml/benchmark${q}`);
+      setBenchmark(data);
+      if (data.status === 'completed') {
+        showToast(`Benchmark complete — ${data.top_k_agreement_pct}% top-K agreement`, 'success');
+      } else {
+        showToast(data.message || 'Need at least 2 embeddings to benchmark.', 'info');
+      }
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setRunningBench(false);
+    }
+  };
 
   useEffect(() => {
     api.get<EventItem[]>('/events').then((r) => setEvents(r.data)).catch(() => {});
@@ -286,6 +306,46 @@ export function DMMLAnalyticsPage() {
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Brute-force vs KNN Benchmark */}
+      <div className="card-surface p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <Gauge className="w-4 h-4 text-sky-500" />
+            <div>
+              <h2 className="font-semibold">Brute-force vs. KNN Search Benchmark</h2>
+              <p className="text-xs text-slate-500">Live latency, peak memory, and top-K agreement on stored embeddings.</p>
+            </div>
+          </div>
+          <button onClick={runBenchmark} disabled={runningBench} className="btn-primary text-sm py-2">
+            <Play className="w-4 h-4" /> {runningBench ? 'Benchmarking...' : 'Run Benchmark'}
+          </button>
+        </div>
+
+        {benchmark?.status === 'completed' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-1">
+              <p className="text-xs text-slate-500">Brute-force Cosine</p>
+              <p className="text-xl font-display font-bold">{benchmark.brute_force.latency_ms} ms</p>
+              <p className="text-xs text-slate-500">Peak memory: {benchmark.brute_force.peak_memory_kb} KB</p>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-1">
+              <p className="text-xs text-slate-500">Scikit-learn KNN</p>
+              <p className="text-xl font-display font-bold">{benchmark.knn.latency_ms} ms</p>
+              <p className="text-xs text-slate-500">Peak memory: {benchmark.knn.peak_memory_kb} KB</p>
+            </div>
+            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
+              <p className="text-xs text-emerald-600 dark:text-emerald-400">Top-K Agreement</p>
+              <p className="text-xl font-display font-bold">{benchmark.top_k_agreement_pct}%</p>
+              <p className="text-xs text-slate-500">{benchmark.candidate_count} candidates · K={benchmark.k}</p>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500 py-4 text-center">
+            {benchmark?.message || 'Click "Run Benchmark" to compare NumPy brute-force dot-product against scikit-learn KNN.'}
+          </p>
         )}
       </div>
     </div>

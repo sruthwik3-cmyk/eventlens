@@ -104,6 +104,11 @@ class FaceRecognitionPipeline:
     """Singleton pipeline wrapping InsightFace or OpenCV YuNet + SFace."""
 
     def __init__(self):
+        # Constrain OpenCV threads to 1 to minimize RAM arenas on 512 MB containers
+        try:
+            cv2.setNumThreads(1)
+        except Exception:
+            pass
         self.backend = "unavailable"
         self.model_name = "none"
         self.model_version = "0.0.0"

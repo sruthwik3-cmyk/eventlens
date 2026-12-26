@@ -259,6 +259,7 @@ async def import_from_drive(
                     width=meta["width"],
                     height=meta["height"],
                     sha256_hash=meta["sha256_hash"],
+                    perceptual_hash=meta.get("perceptual_hash") or None,
                     source="google_drive",
                     drive_file_id=f["id"],
                     processing_status="pending",

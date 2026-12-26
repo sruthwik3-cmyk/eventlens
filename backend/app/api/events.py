@@ -1,14 +1,15 @@
+from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.security import (
     require_admin,
-    get_optional_user,
     generate_event_code,
     generate_event_token,
     hash_password,
+    log_audit_event,
 )
 from app.database.session import get_db
 from app.models.entities import (
@@ -17,6 +18,8 @@ from app.models.entities import (
     Photograph,
     DetectedFace,
     FaceSearch,
+    ProcessingJob,
+    AuditLog,
     Profile,
     Notification,
     utcnow,
@@ -58,6 +61,12 @@ def serialize_event(event: Event, db: Session) -> EventResponse:
         access_type=event.access_type,
         visibility=event.visibility,
         is_active=event.is_active,
+        has_passcode=bool(event.access_passcode_hash),
+        expires_at=event.expires_at,
+        allow_downloads=event.allow_downloads if event.allow_downloads is not None else True,
+        allowed_email_domain=event.allowed_email_domain,
+        max_searches_per_ip=event.max_searches_per_ip or 40,
+        retention_days=event.retention_days or 30,
         photo_count=photo_count,
         processed_count=processed_count,
         face_count=face_count,
@@ -135,12 +144,15 @@ def admin_dashboard_stats(user: Profile = Depends(require_admin), db: Session = 
 @router.post("", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
 def create_event(
     payload: EventCreateRequest,
+    request: Request,
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     code = generate_event_code()
     while db.query(Event).filter(Event.event_code == code).first():
         code = generate_event_code()
+
+    domain = payload.allowed_email_domain.strip().lower().lstrip("@") if payload.allowed_email_domain else None
 
     event = Event(
         event_code=code,
@@ -156,6 +168,11 @@ def create_event(
         access_type=payload.access_type,
         visibility=payload.visibility,
         access_passcode_hash=hash_password(payload.passcode) if payload.passcode else None,
+        expires_at=payload.expires_at,
+        allow_downloads=payload.allow_downloads,
+        allowed_email_domain=domain or None,
+        max_searches_per_ip=payload.max_searches_per_ip,
+        retention_days=payload.retention_days,
         is_active=True,
     )
     db.add(event)
@@ -182,6 +199,15 @@ def create_event(
     db.commit()
     db.refresh(event)
 
+    log_audit_event(
+        db,
+        action="EVENT_CREATED",
+        summary=f"Created event '{event.name}' ({event.event_code})",
+        actor_id=user.id,
+        event_id=event.id,
+        ip_address=request.client.host if request.client else None,
+    )
+
     try:
         save_qr_png(event.id, build_event_url(token))
     except Exception:
@@ -191,21 +217,46 @@ def create_event(
 
 
 @router.get("", response_model=list[EventResponse])
-def list_events(user: Profile | None = Depends(get_optional_user), db: Session = Depends(get_db)):
-    query = db.query(Event)
-    if not user or user.role != "admin":
-        query = query.filter(Event.is_active.is_(True), Event.visibility == "published")
-    events = query.order_by(Event.created_at.desc()).all()
+def list_events(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin-only event listing (no public event catalogue exposed)."""
+    events = db.query(Event).order_by(Event.created_at.desc()).all()
     return [serialize_event(e, db) for e in events]
 
 
+@router.get("/audit-logs/all")
+def list_audit_logs(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": l.id,
+            "action": l.action,
+            "summary": l.summary,
+            "event_id": l.event_id,
+            "ip_address": l.ip_address,
+            "created_at": l.created_at,
+        }
+        for l in logs
+    ]
+
+
+@router.post("/maintenance/cleanup-stale-jobs")
+def cleanup_stale_jobs(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    stale = db.query(ProcessingJob).filter(ProcessingJob.status.in_(["queued", "running"])).all()
+    count = len(stale)
+    for j in stale:
+        j.status = "failed"
+        j.message = "Marked failed during stale job cleanup."
+        j.updated_at = utcnow()
+    db.commit()
+    log_audit_event(db, action="CLEANUP_STALE_JOBS", summary=f"Cleaned {count} stale processing job(s).", actor_id=user.id)
+    return {"cleaned_jobs": count}
+
+
 @router.get("/{event_id}", response_model=EventResponse)
-def get_event(event_id: str, user: Profile | None = Depends(get_optional_user), db: Session = Depends(get_db)):
+def get_event(event_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    if (not user or user.role != "admin") and (not event.is_active or event.visibility != "published"):
-        raise HTTPException(status_code=403, detail="This event is not currently available.")
     return serialize_event(event, db)
 
 
@@ -213,6 +264,7 @@ def get_event(event_id: str, user: Profile | None = Depends(get_optional_user), 
 def update_event(
     event_id: str,
     payload: EventUpdateRequest,
+    request: Request,
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -224,24 +276,65 @@ def update_event(
     if "passcode" in update_data:
         raw_pass = update_data.pop("passcode")
         event.access_passcode_hash = hash_password(raw_pass) if raw_pass else None
+    if "allowed_email_domain" in update_data and update_data["allowed_email_domain"] is not None:
+        update_data["allowed_email_domain"] = update_data["allowed_email_domain"].strip().lower().lstrip("@") or None
 
     for key, val in update_data.items():
         setattr(event, key, val)
     event.updated_at = utcnow()
     db.commit()
     db.refresh(event)
+
+    log_audit_event(
+        db,
+        action="EVENT_UPDATED",
+        summary=f"Updated event '{event.name}' ({', '.join(update_data.keys())})",
+        actor_id=user.id,
+        event_id=event.id,
+        ip_address=request.client.host if request.client else None,
+    )
     return serialize_event(event, db)
 
 
 @router.delete("/{event_id}", response_model=GenericMessage)
-def delete_event(event_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+def delete_event(
+    event_id: str,
+    request: Request,
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     name = event.name
+    code = event.event_code
+
+    # Delete physical files for all event photos + cover
+    photos = db.query(Photograph).filter(Photograph.event_id == event_id).all()
+    for p in photos:
+        for path_str in (p.storage_path, p.thumbnail_path):
+            if path_str:
+                try:
+                    Path(path_str).unlink(missing_ok=True)
+                except Exception:
+                    pass
+    if event.cover_image_path:
+        try:
+            Path(event.cover_image_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+
     db.delete(event)
     db.commit()
-    return GenericMessage(message=f"Event '{name}' deleted successfully.")
+
+    log_audit_event(
+        db,
+        action="EVENT_DELETED",
+        summary=f"Deleted event '{name}' ({code}) along with {len(photos)} photo(s) and all associated embeddings.",
+        actor_id=user.id,
+        ip_address=request.client.host if request.client else None,
+    )
+    return GenericMessage(message=f"Event '{name}' and all associated biometric data deleted successfully.")
 
 
 @router.post("/{event_id}/cover", response_model=EventResponse)

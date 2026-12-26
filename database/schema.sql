@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS events (
     visibility VARCHAR(32) NOT NULL DEFAULT 'published' CHECK (visibility IN ('draft', 'published', 'archived')),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     access_passcode_hash TEXT,
+    expires_at TIMESTAMPTZ,
+    allow_downloads BOOLEAN NOT NULL DEFAULT TRUE,
+    allowed_email_domain VARCHAR(128),
+    max_searches_per_ip INTEGER NOT NULL DEFAULT 40,
+    retention_days INTEGER NOT NULL DEFAULT 30,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -97,6 +102,10 @@ CREATE TABLE IF NOT EXISTS photographs (
     width INTEGER,
     height INTEGER,
     sha256_hash VARCHAR(64),
+    perceptual_hash VARCHAR(32),
+    is_near_duplicate BOOLEAN NOT NULL DEFAULT FALSE,
+    duplicate_of_photo_id UUID,
+    quality_warnings JSONB,
     source VARCHAR(32) NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'google_drive', 'zip')),
     drive_file_id VARCHAR(255),
     processing_status VARCHAR(32) NOT NULL DEFAULT 'pending' CHECK (processing_status IN ('pending', 'processing', 'completed', 'no_faces', 'failed')),
@@ -266,3 +275,31 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_profile ON notifications(profile_id);
+
+-- 16. Audit Logs (security trail for organizer & system actions; no biometrics/secrets)
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    actor_id UUID REFERENCES profiles(id) ON DELETE SET NULL,
+    event_id UUID REFERENCES events(id) ON DELETE SET NULL,
+    action VARCHAR(64) NOT NULL,
+    summary TEXT NOT NULL,
+    ip_address VARCHAR(64),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_event ON audit_logs(event_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);
+
+-- 17. Match Feedback (student-reported incorrect matches; no selfie/embedding stored)
+CREATE TABLE IF NOT EXISTS match_feedback (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    search_id UUID NOT NULL REFERENCES face_searches(id) ON DELETE CASCADE,
+    event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    photograph_id UUID NOT NULL REFERENCES photographs(id) ON DELETE CASCADE,
+    reason VARCHAR(255) NOT NULL DEFAULT 'Not me in this photo',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_match_feedback_search ON match_feedback(search_id);
+CREATE INDEX IF NOT EXISTS idx_match_feedback_event ON match_feedback(event_id);

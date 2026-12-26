@@ -25,6 +25,12 @@ export interface EventItem {
   access_type: 'public' | 'private';
   visibility: 'draft' | 'published' | 'archived';
   is_active: boolean;
+  has_passcode?: boolean;
+  expires_at?: string | null;
+  allow_downloads: boolean;
+  allowed_email_domain?: string | null;
+  max_searches_per_ip: number;
+  retention_days: number;
   photo_count: number;
   processed_count: number;
   face_count: number;
@@ -52,6 +58,9 @@ export interface PhotographItem {
   face_count: number;
   processing_time_ms?: number | null;
   blur_score?: number | null;
+  is_near_duplicate: boolean;
+  duplicate_of_photo_id?: string | null;
+  quality_warnings?: string[] | null;
   created_at: string;
 }
 
@@ -67,6 +76,7 @@ export interface SearchResultItem {
   height?: number | null;
   face_count: number;
   detected_face_id?: string | null;
+  download_url?: string | null;
 }
 
 export interface FaceSearchResponse {
@@ -83,6 +93,8 @@ export interface FaceSearchResponse {
   latency_ms?: number | null;
   error_message?: string | null;
   selfie_deleted: boolean;
+  selfie_warnings: string[];
+  allow_downloads: boolean;
   created_at: string;
   results: SearchResultItem[];
 }

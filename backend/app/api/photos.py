@@ -4,17 +4,35 @@ import zipfile
 from pathlib import Path
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.core.security import require_admin, get_optional_user
+from app.core.config import get_settings
+from app.core.security import (
+    require_admin,
+    get_optional_user,
+    verify_photo_token,
+    build_signed_photo_url,
+    log_audit_event,
+)
 from app.database.session import get_db
 from app.models.entities import Event, Photograph, DetectedFace, ProcessingJob, Profile
 from app.schemas.schemas import PhotographResponse, FaceResponse, GenericMessage
-from app.services.storage_service import save_event_photo, compute_sha256, ALLOWED_EXTENSIONS
+from app.services.storage_service import (
+    save_event_photo,
+    compute_sha256,
+    hamming_distance,
+    ALLOWED_EXTENSIONS,
+)
+from app.services.supabase_service import (
+    upload_photo_to_supabase,
+    get_signed_photo_url,
+    delete_photo_from_supabase,
+)
 from app.services.processing_service import process_event_photos_job, process_single_photograph
 
 router = APIRouter(tags=["Photographs & Face Processing"])
+settings = get_settings()
 
 
 def _serialize_photo(p: Photograph) -> PhotographResponse:
@@ -22,8 +40,8 @@ def _serialize_photo(p: Photograph) -> PhotographResponse:
         id=p.id,
         event_id=p.event_id,
         original_filename=p.original_filename,
-        image_url=f"/api/photos/{p.id}/file",
-        thumbnail_url=f"/api/photos/{p.id}/file?thumb=true",
+        image_url=build_signed_photo_url(p.id, thumb=False),
+        thumbnail_url=build_signed_photo_url(p.id, thumb=True),
         mime_type=p.mime_type,
         file_size_bytes=p.file_size_bytes,
         width=p.width,
@@ -34,6 +52,9 @@ def _serialize_photo(p: Photograph) -> PhotographResponse:
         face_count=p.face_count,
         processing_time_ms=p.processing_time_ms,
         blur_score=p.blur_score,
+        is_near_duplicate=bool(p.is_near_duplicate),
+        duplicate_of_photo_id=p.duplicate_of_photo_id,
+        quality_warnings=p.quality_warnings or [],
         created_at=p.created_at,
     )
 
@@ -64,18 +85,50 @@ async def upload_photos(
         if dup:
             skipped_duplicates.append(fname)
             return None
-        meta = save_event_photo(event_id, raw_bytes, fname)
+
+        # Use Supabase Storage when configured, else local filesystem
+        if settings.supabase_configured:
+            from PIL import Image as _PIL
+            import io as _io
+            try:
+                with _PIL.open(_io.BytesIO(raw_bytes)) as _img:
+                    mime = "image/jpeg" if fname.lower().endswith(('.jpg','.jpeg')) else "image/png"
+            except Exception:
+                mime = "image/jpeg"
+            meta = upload_photo_to_supabase(event_id, raw_bytes, fname, mime)
+        else:
+            meta = save_event_photo(event_id, raw_bytes, fname)
+
+        # Perceptual hash duplicate check
+        is_near_dup = False
+        dup_of_id = None
+        new_dhash = meta.get("perceptual_hash") or ""
+        if new_dhash:
+            existing_hashes = (
+                db.query(Photograph.id, Photograph.perceptual_hash)
+                .filter(Photograph.event_id == event_id, Photograph.perceptual_hash.is_not(None))
+                .all()
+            )
+            for ex_id, ex_hash in existing_hashes:
+                if hamming_distance(new_dhash, ex_hash) <= 6:
+                    is_near_dup = True
+                    dup_of_id = ex_id
+                    break
+
         photo = Photograph(
             event_id=event_id,
             uploaded_by=user.id,
             original_filename=fname,
             storage_path=meta["storage_path"],
-            thumbnail_path=meta["thumbnail_path"],
+            thumbnail_path=meta.get("thumbnail_path"),
             mime_type=meta["mime_type"],
             file_size_bytes=meta["file_size_bytes"],
-            width=meta["width"],
-            height=meta["height"],
+            width=meta.get("width"),
+            height=meta.get("height"),
             sha256_hash=meta["sha256_hash"],
+            perceptual_hash=new_dhash or None,
+            is_near_duplicate=is_near_dup,
+            duplicate_of_photo_id=dup_of_id,
             source=source,
             processing_status="pending",
         )
@@ -163,14 +216,29 @@ def list_event_photos(
 def serve_photo_file(
     photo_id: str,
     thumb: bool = Query(default=False),
+    sig: str | None = Query(default=None),
+    exp: int | None = Query(default=None),
     user: Profile | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
+    is_admin = bool(user and user.role == "admin")
+    if not is_admin and not verify_photo_token(photo_id, sig, exp):
+        raise HTTPException(status_code=403, detail="Signed link invalid or expired. Please re-run your photo search.")
+
     photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photograph not found.")
 
     path_str = photo.thumbnail_path if (thumb and photo.thumbnail_path) else photo.storage_path
+
+    # If path is a Supabase storage key (starts with "events/" or "thumbnails/")
+    if path_str and (path_str.startswith("events/") or path_str.startswith("thumbnails/")):
+        signed_url = get_signed_photo_url(path_str, expires_in=1800)
+        if signed_url:
+            return RedirectResponse(url=signed_url, status_code=302)
+        raise HTTPException(status_code=503, detail="Could not generate signed URL for this photo.")
+
+    # Local filesystem
     p = Path(path_str)
     if not p.exists():
         raise HTTPException(status_code=404, detail="Photograph file missing from storage.")
@@ -178,10 +246,26 @@ def serve_photo_file(
 
 
 @router.get("/photos/{photo_id}/download")
-def download_photo(photo_id: str, db: Session = Depends(get_db)):
+def download_photo(
+    photo_id: str,
+    sig: str | None = Query(default=None),
+    exp: int | None = Query(default=None),
+    user: Profile | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    is_admin = bool(user and user.role == "admin")
+    if not is_admin and not verify_photo_token(photo_id, sig, exp):
+        raise HTTPException(status_code=403, detail="Download link invalid or expired.")
+
     photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photograph not found.")
+
+    if not is_admin:
+        event = db.query(Event).filter(Event.id == photo.event_id).first()
+        if event and event.allow_downloads is False:
+            raise HTTPException(status_code=403, detail="Downloads are disabled by the organizer for this event.")
+
     p = Path(photo.storage_path)
     if not p.exists():
         raise HTTPException(status_code=404, detail="File not found.")
@@ -193,12 +277,8 @@ def delete_photo(photo_id: str, user: Profile = Depends(require_admin), db: Sess
     photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photograph not found.")
-    for path_str in (photo.storage_path, photo.thumbnail_path):
-        if path_str:
-            try:
-                Path(path_str).unlink(missing_ok=True)
-            except Exception:
-                pass
+    # Delete from Supabase Storage or local filesystem
+    delete_photo_from_supabase(photo.storage_path, photo.thumbnail_path)
     db.delete(photo)
     db.commit()
     return GenericMessage(message="Photograph deleted.")

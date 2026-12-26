@@ -1,9 +1,10 @@
 import io
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.security import require_admin, generate_event_token
+from app.core.security import require_admin, generate_event_token, log_audit_event
 from app.database.session import get_db
 from app.models.entities import Event, EventAccessToken, Photograph, DetectedFace, Profile
 from app.schemas.schemas import QRResponse, QRStatusUpdateRequest
@@ -74,6 +75,7 @@ def generate_or_regenerate_qr(
         db.add(tok)
         db.commit()
         db.refresh(tok)
+        log_audit_event(db, action="QR_REGENERATED", summary=f"Regenerated QR code for '{event.name}'", actor_id=user.id, event_id=event.id)
     else:
         tok = _get_or_create_token(event, db, user.id)
 
@@ -132,15 +134,23 @@ def update_qr_status(
     tok.is_active = payload.is_active
     db.commit()
     db.refresh(tok)
+    log_audit_event(
+        db,
+        action="QR_STATUS_CHANGED",
+        summary=f"QR code {'activated' if tok.is_active else 'deactivated'} for '{event.name}'",
+        actor_id=user.id,
+        event_id=event.id,
+    )
     return _serialize_qr(event, tok)
 
 
 @router.get("/e/{event_token}")
-def resolve_event_by_token(event_token: str, db: Session = Depends(get_db)):
+def resolve_event_by_token(event_token: str, response: Response, db: Session = Depends(get_db)):
     """Public endpoint hit when a customer scans an event QR code."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     tok = db.query(EventAccessToken).filter(EventAccessToken.token == event_token).first()
     if not tok:
-        raise HTTPException(status_code=404, detail="Invalid or unrecognized QR code.")
+        raise HTTPException(status_code=404, detail="Invalid or unrecognized QR code. Please ask the event organizer for the latest QR link.")
     if not tok.is_active:
         raise HTTPException(status_code=410, detail="This QR code has been deactivated by the event organizer.")
 
@@ -148,7 +158,11 @@ def resolve_event_by_token(event_token: str, db: Session = Depends(get_db)):
     if not event:
         raise HTTPException(status_code=404, detail="Associated event not found.")
     if not event.is_active:
-        raise HTTPException(status_code=410, detail="This event is currently inactive.")
+        raise HTTPException(status_code=410, detail="This event is currently inactive or closed.")
+    if event.expires_at:
+        exp = event.expires_at if event.expires_at.tzinfo else event.expires_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) > exp:
+            raise HTTPException(status_code=410, detail="This event link has expired and is no longer accepting photo searches.")
 
     tok.scan_count += 1
     db.commit()
@@ -164,8 +178,12 @@ def resolve_event_by_token(event_token: str, db: Session = Depends(get_db)):
         "location": event.location,
         "category": event.category,
         "event_date": event.event_date,
+        "expires_at": event.expires_at,
         "access_type": event.access_type,
-        "requires_passcode": bool(event.access_type == "private" and event.access_passcode_hash),
+        "requires_passcode": bool(event.access_passcode_hash),
+        "requires_email_domain": event.allowed_email_domain,
+        "allow_downloads": event.allow_downloads if event.allow_downloads is not None else True,
+        "retention_days": event.retention_days or 30,
         "cover_image_url": f"/api/events/{event.id}/cover" if event.cover_image_path else None,
         "photo_count": photo_count,
         "face_count": face_count,

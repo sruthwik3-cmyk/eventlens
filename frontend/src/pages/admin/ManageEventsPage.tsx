@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { PlusCircle, QrCode, Images, Trash2, Power, ExternalLink, Pencil, X } from 'lucide-react';
+import { PlusCircle, QrCode, Images, Trash2, Power, ExternalLink, Pencil, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { api } from '../../services/api';
 import { EventItem } from '../../types';
 import { useToast } from '../../context/ToastContext';
@@ -19,7 +19,13 @@ export function ManageEventsPage() {
     event_date: '',
     visibility: 'published' as 'published' | 'draft' | 'archived',
     access_type: 'public' as 'public' | 'private',
+    expires_at: '',
+    allowed_email_domain: '',
+    max_searches_per_ip: 40,
+    retention_days: 30,
+    allow_downloads: true,
   });
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
 
@@ -38,6 +44,7 @@ export function ManageEventsPage() {
 
   const openEdit = (ev: EventItem) => {
     setEditing(ev);
+    setShowAdvanced(false);
     setEditForm({
       name: ev.name,
       description: ev.description || '',
@@ -46,6 +53,11 @@ export function ManageEventsPage() {
       event_date: ev.event_date || '',
       visibility: ev.visibility,
       access_type: ev.access_type,
+      expires_at: ev.expires_at ? new Date(ev.expires_at).toISOString().slice(0, 16) : '',
+      allowed_email_domain: ev.allowed_email_domain || '',
+      max_searches_per_ip: ev.max_searches_per_ip || 40,
+      retention_days: ev.retention_days || 30,
+      allow_downloads: ev.allow_downloads !== false,
     });
   };
 
@@ -57,6 +69,8 @@ export function ManageEventsPage() {
       await api.put(`/events/${editing.id}`, {
         ...editForm,
         event_date: editForm.event_date || null,
+        expires_at: editForm.expires_at ? new Date(editForm.expires_at).toISOString() : null,
+        allowed_email_domain: editForm.allowed_email_domain.trim() || null,
       });
       showToast('Event updated successfully.', 'success');
       setEditing(null);
@@ -213,6 +227,47 @@ export function ManageEventsPage() {
                   <option value="archived">Archived</option>
                 </select>
               </div>
+            </div>
+
+            {/* Advanced controls */}
+            <div className="border-t border-slate-200 dark:border-zinc-800 pt-3">
+              <button type="button" onClick={() => setShowAdvanced(v => !v)}
+                className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-brand-500 transition-colors">
+                {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                Advanced Access Controls
+              </button>
+              {showAdvanced && (
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Expiry Date/Time</label>
+                    <input type="datetime-local" value={editForm.expires_at}
+                      onChange={(e) => setEditForm({ ...editForm, expires_at: e.target.value })} className="input-field" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Email Domain (optional)</label>
+                    <input type="text" value={editForm.allowed_email_domain} placeholder="mlrit.ac.in"
+                      onChange={(e) => setEditForm({ ...editForm, allowed_email_domain: e.target.value })} className="input-field" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Max Searches/IP/hr</label>
+                    <input type="number" min={1} max={500} value={editForm.max_searches_per_ip}
+                      onChange={(e) => setEditForm({ ...editForm, max_searches_per_ip: Number(e.target.value) })} className="input-field" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Retention Days</label>
+                    <input type="number" min={1} max={3650} value={editForm.retention_days}
+                      onChange={(e) => setEditForm({ ...editForm, retention_days: Number(e.target.value) })} className="input-field" />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="flex items-center gap-2 cursor-pointer text-sm text-slate-600 dark:text-zinc-300">
+                      <input type="checkbox" checked={editForm.allow_downloads}
+                        onChange={(e) => setEditForm({ ...editForm, allow_downloads: e.target.checked })}
+                        className="rounded border-slate-300 text-brand-600 focus:ring-brand-500" />
+                      Allow attendees to download photographs
+                    </label>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditing(null)} className="btn-secondary text-sm">Cancel</button>

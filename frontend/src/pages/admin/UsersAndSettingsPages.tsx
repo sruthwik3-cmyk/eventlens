@@ -62,16 +62,24 @@ export function UserManagementPage() {
 export function AdminSettingsPage() {
   const { user } = useAuth();
   const [health, setHealth] = useState<any>(null);
+  const [auditLogs, setAuditLogs] = useState<Array<{
+    id: string;
+    action: string;
+    summary: string;
+    ip_address?: string | null;
+    created_at: string;
+  }>>([]);
 
   useEffect(() => {
     api.get('/health').then((r) => setHealth(r.data)).catch(() => {});
+    api.get('/events/audit-logs/all').then((r) => setAuditLogs(r.data)).catch(() => {});
   }, []);
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-display font-bold">System Settings</h1>
-        <p className="text-sm text-slate-500 dark:text-zinc-400">Active runtime configuration, database dialect, and security posture.</p>
+        <h1 className="text-2xl sm:text-3xl font-display font-bold">System Settings & Audit Logs</h1>
+        <p className="text-sm text-slate-500 dark:text-zinc-400">Active runtime configuration, database dialect, and security audit trail.</p>
       </div>
 
       <div className="card-surface p-6 space-y-4">
@@ -98,6 +106,39 @@ export function AdminSettingsPage() {
             <p className="font-mono font-semibold mt-1">{health?.face_model?.model_name || '—'}</p>
           </div>
         </div>
+      </div>
+
+      <div className="card-surface p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold">Security Audit Log</h2>
+          <span className="text-xs text-slate-500">{auditLogs.length} recent entries</span>
+        </div>
+        {auditLogs.length === 0 ? (
+          <p className="text-sm text-slate-500 py-4 text-center">No audit events recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-zinc-800 uppercase text-slate-500">
+                  <th className="py-2 pr-4">Action</th>
+                  <th className="py-2 pr-4">Summary</th>
+                  <th className="py-2 pr-4">IP</th>
+                  <th className="py-2">Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/70">
+                {auditLogs.map((l) => (
+                  <tr key={l.id}>
+                    <td className="py-2 pr-4 font-mono font-semibold text-brand-500">{l.action}</td>
+                    <td className="py-2 pr-4 text-slate-600 dark:text-zinc-300">{l.summary}</td>
+                    <td className="py-2 pr-4 font-mono text-slate-500">{l.ip_address || '—'}</td>
+                    <td className="py-2 text-slate-500 whitespace-nowrap">{new Date(l.created_at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,12 +1,21 @@
 import io
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+import cv2
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import get_optional_user, get_current_user, verify_password
+from app.core.security import (
+    get_optional_user,
+    get_current_user,
+    verify_password,
+    build_signed_photo_url,
+    check_rate_limit,
+)
 from app.database.session import get_db
 from app.models.entities import (
     Event,
@@ -15,22 +24,30 @@ from app.models.entities import (
     FacialEmbedding,
     FaceSearch,
     FaceSearchResult,
+    MatchFeedback,
     Profile,
     Notification,
 )
 from app.schemas.schemas import FaceSearchResponse, SearchResultItem
-from app.dmml.face_detection import decode_image_bytes
+from app.dmml.face_detection import decode_image_bytes, compute_blur_score
 from app.dmml.feature_extraction import get_face_pipeline
 from app.dmml.knn_search import CandidateFace, knn_search_embeddings
-from app.services.storage_service import validate_image_bytes
+from app.services.storage_service import validate_image_bytes, assess_image_quality
+from app.services.supabase_service import download_photo_bytes_from_supabase
 from app.services.ws_manager import ws_manager
 
 router = APIRouter(tags=["Face Search"])
 settings = get_settings()
 
 
-def _serialize_search(search: FaceSearch, db: Session) -> FaceSearchResponse:
+class ReportMismatchRequest(BaseModel):
+    photograph_id: str
+    reason: str = Field(default="Not me in this photo", max_length=255)
+
+
+def _serialize_search(search: FaceSearch, db: Session, selfie_warnings: list[str] | None = None) -> FaceSearchResponse:
     event = db.query(Event).filter(Event.id == search.event_id).first()
+    allow_dl = event.allow_downloads if (event and event.allow_downloads is not None) else True
     rows = (
         db.query(FaceSearchResult, Photograph)
         .join(Photograph, FaceSearchResult.photograph_id == Photograph.id)
@@ -43,8 +60,9 @@ def _serialize_search(search: FaceSearch, db: Session) -> FaceSearchResponse:
             rank=r.rank,
             photograph_id=p.id,
             original_filename=p.original_filename,
-            image_url=f"/api/photos/{p.id}/file",
-            thumbnail_url=f"/api/photos/{p.id}/file?thumb=true",
+            image_url=build_signed_photo_url(p.id, thumb=False),
+            thumbnail_url=build_signed_photo_url(p.id, thumb=True),
+            download_url=build_signed_photo_url(p.id, download=True) if allow_dl else None,
             cosine_similarity=round(r.cosine_similarity, 4),
             cosine_distance=round(r.cosine_distance, 4),
             width=p.width,
@@ -68,6 +86,8 @@ def _serialize_search(search: FaceSearch, db: Session) -> FaceSearchResponse:
         latency_ms=search.latency_ms,
         error_message=search.error_message,
         selfie_deleted=search.selfie_deleted,
+        selfie_warnings=selfie_warnings or [],
+        allow_downloads=allow_dl,
         created_at=search.created_at,
         results=items,
     )
@@ -75,12 +95,14 @@ def _serialize_search(search: FaceSearch, db: Session) -> FaceSearchResponse:
 
 @router.post("/face-search", response_model=FaceSearchResponse)
 async def perform_face_search(
+    request: Request,
     event_id: str = Form(...),
     selfie: UploadFile = File(...),
     consent_given: bool = Form(default=False),
     knn_k: int = Form(default=20),
-    threshold: float = Form(default=0.55),
+    threshold: float = Form(default=0.38),
     passcode: str | None = Form(default=None),
+    attendee_email: str | None = Form(default=None),
     user: Profile | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
@@ -95,23 +117,48 @@ async def perform_face_search(
         raise HTTPException(status_code=404, detail="Event not found.")
     if not event.is_active:
         raise HTTPException(status_code=410, detail="This event is currently inactive.")
+    if event.expires_at:
+        exp = event.expires_at if event.expires_at.tzinfo else event.expires_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) > exp:
+            raise HTTPException(status_code=410, detail="This event has expired and is no longer accepting searches.")
 
-    if event.access_type == "private" and event.access_passcode_hash:
-        if (not user or user.role != "admin") and (
-            not passcode or not verify_password(passcode, event.access_passcode_hash)
-        ):
-            raise HTTPException(status_code=403, detail="Valid event passcode is required to search this private event.")
+    # Per-IP per-event rate limiting
+    client_ip = request.client.host if request.client else "unknown"
+    check_rate_limit(
+        key=f"search:{event_id}:{client_ip}",
+        max_requests=event.max_searches_per_ip or 40,
+        window_seconds=3600,
+    )
+
+    is_admin = bool(user and user.role == "admin")
+    if event.access_passcode_hash and not is_admin:
+        if not passcode or not verify_password(passcode, event.access_passcode_hash):
+            raise HTTPException(status_code=403, detail="Valid event access password is required to search this event.")
+
+    if event.allowed_email_domain and not is_admin:
+        req_domain = event.allowed_email_domain.strip().lower().lstrip("@")
+        email_val = (attendee_email or (user.email if user else "")).strip().lower()
+        if not email_val or not email_val.endswith(f"@{req_domain}"):
+            raise HTTPException(
+                status_code=403,
+                detail=f"This event is restricted to @{req_domain} email addresses.",
+            )
 
     knn_k = max(1, min(100, int(knn_k)))
     threshold = max(0.1, min(0.99, float(threshold)))
 
     # Read selfie strictly in memory — never persisted to disk!
     raw_bytes = await selfie.read()
-    validate_image_bytes(raw_bytes, selfie.filename or "selfie.jpg")
+    _, s_width, s_height, _ = validate_image_bytes(raw_bytes, selfie.filename or "selfie.jpg")
 
     img_bgr = decode_image_bytes(raw_bytes)
     if img_bgr is None:
-        raise HTTPException(status_code=400, detail="Could not decode selfie image.")
+        raise HTTPException(status_code=400, detail="Could not decode selfie image. Please try another JPG or PNG.")
+
+    # Assess selfie quality before matching
+    selfie_blur = compute_blur_score(img_bgr)
+    selfie_brightness = float(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY).mean())
+    selfie_warnings = assess_image_quality(s_width, s_height, selfie_blur, selfie_brightness)
 
     pipeline = get_face_pipeline()
     faces, _ = pipeline.detect_and_extract(img_bgr)
@@ -123,7 +170,7 @@ async def perform_face_search(
     if len(faces) == 0:
         raise HTTPException(
             status_code=422,
-            detail="No face detected in your selfie. Please upload a clear, well-lit front-facing photo.",
+            detail="No usable face detected in your selfie. Please upload a clear, well-lit front-facing photo.",
         )
     if len(faces) > 1:
         raise HTTPException(
@@ -135,7 +182,7 @@ async def perform_face_search(
     if not query_embedding:
         raise HTTPException(status_code=422, detail="Could not extract facial features from the uploaded selfie.")
 
-    # Retrieve only embeddings belonging to the selected event & matching model
+    # Strictly event-isolated & model-matched candidate retrieval
     emb_rows = (
         db.query(FacialEmbedding, DetectedFace)
         .join(DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id)
@@ -181,15 +228,14 @@ async def perform_face_search(
     db.flush()
 
     for m in matches:
-        res = FaceSearchResult(
+        db.add(FaceSearchResult(
             search_id=search.id,
             photograph_id=m.photograph_id,
             detected_face_id=m.detected_face_id,
             cosine_similarity=m.cosine_similarity,
             cosine_distance=m.cosine_distance,
             rank=m.rank,
-        )
-        db.add(res)
+        ))
 
     if user:
         db.add(Notification(
@@ -211,7 +257,39 @@ async def perform_face_search(
         "latency_ms": latency_ms,
     })
 
-    return _serialize_search(search, db)
+    return _serialize_search(search, db, selfie_warnings=selfie_warnings)
+
+
+@router.post("/face-search/{search_id}/report-mismatch")
+def report_incorrect_match(
+    search_id: str,
+    payload: ReportMismatchRequest,
+    db: Session = Depends(get_db),
+):
+    """Allow attendees to flag incorrect matches without storing biometric data."""
+    search = db.query(FaceSearch).filter(FaceSearch.id == search_id).first()
+    if not search:
+        raise HTTPException(status_code=404, detail="Search not found.")
+    result = (
+        db.query(FaceSearchResult)
+        .filter(
+            FaceSearchResult.search_id == search_id,
+            FaceSearchResult.photograph_id == payload.photograph_id,
+        )
+        .first()
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Photograph is not part of this search result.")
+
+    fb = MatchFeedback(
+        search_id=search_id,
+        event_id=search.event_id,
+        photograph_id=payload.photograph_id,
+        reason=payload.reason.strip() or "Not me in this photo",
+    )
+    db.add(fb)
+    db.commit()
+    return {"message": "Thank you for reporting. This feedback helps organizers calibrate the matching threshold."}
 
 
 @router.get("/face-search/history/me", response_model=list[FaceSearchResponse])
@@ -245,6 +323,10 @@ def download_search_zip(search_id: str, db: Session = Depends(get_db)):
     if not search:
         raise HTTPException(status_code=404, detail="Search not found.")
 
+    event = db.query(Event).filter(Event.id == search.event_id).first()
+    if event and event.allow_downloads is False:
+        raise HTTPException(status_code=403, detail="Downloads are disabled by the organizer for this event.")
+
     rows = (
         db.query(FaceSearchResult, Photograph)
         .join(Photograph, FaceSearchResult.photograph_id == Photograph.id)
@@ -255,19 +337,23 @@ def download_search_zip(search_id: str, db: Session = Depends(get_db)):
     if not rows:
         raise HTTPException(status_code=404, detail="No matching photographs available to download.")
 
-    event = db.query(Event).filter(Event.id == search.event_id).first()
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         used_names: set[str] = set()
         for r, p in rows:
-            fpath = Path(p.storage_path)
-            if not fpath.exists():
-                continue
             name = f"{r.rank:02d}_{p.original_filename}"
             if name in used_names:
                 name = f"{r.rank:02d}_{p.id[:6]}_{p.original_filename}"
             used_names.add(name)
-            zf.write(fpath, arcname=name)
+
+            if p.storage_path and (p.storage_path.startswith("events/") or p.storage_path.startswith("thumbnails/")):
+                data = download_photo_bytes_from_supabase(p.storage_path)
+                if data:
+                    zf.writestr(name, data)
+            else:
+                fpath = Path(p.storage_path)
+                if fpath.exists():
+                    zf.write(fpath, arcname=name)
 
     zip_buf.seek(0)
     filename = f"EventLens_{event.event_code if event else 'photos'}_matches.zip"

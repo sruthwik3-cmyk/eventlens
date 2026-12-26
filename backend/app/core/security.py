@@ -1,6 +1,10 @@
 from datetime import datetime, timedelta, timezone
+from collections import defaultdict, deque
 from typing import Optional
+import hashlib
+import hmac
 import secrets
+import time
 import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -112,3 +116,74 @@ def require_admin(user=Depends(get_current_user)):
             detail="Administrator access required.",
         )
     return user
+
+
+# ---------- Short-Lived Signed Media URLs ----------
+def sign_photo_token(photo_id: str, expires_in_seconds: int = 1800) -> tuple[str, int]:
+    """Generate a short-lived HMAC-SHA256 signature for private photo access."""
+    exp = int(time.time()) + expires_in_seconds
+    payload = f"{photo_id}:{exp}".encode("utf-8")
+    h = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256)
+    return h.hexdigest(), exp
+
+
+def verify_photo_token(photo_id: str, sig: str | None, exp: int | None) -> bool:
+    """Verify HMAC-SHA256 photo signature and expiration timestamp."""
+    if not sig or not exp:
+        return False
+    if int(time.time()) > int(exp):
+        return False
+    payload = f"{photo_id}:{exp}".encode("utf-8")
+    h = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256)
+    expected = h.hexdigest()
+    return hmac.compare_digest(expected, sig)
+
+
+def build_signed_photo_url(photo_id: str, thumb: bool = False, download: bool = False, ttl: int = 1800) -> str:
+    sig, exp = sign_photo_token(photo_id, ttl)
+    if download:
+        return f"/api/photos/{photo_id}/download?sig={sig}&exp={exp}"
+    t_flag = "&thumb=true" if thumb else ""
+    return f"/api/photos/{photo_id}/file?sig={sig}&exp={exp}{t_flag}"
+
+
+# ---------- Sliding-Window In-Memory Rate Limiter ----------
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+def check_rate_limit(key: str, max_requests: int = 40, window_seconds: int = 3600):
+    now = time.time()
+    bucket = _rate_buckets[key]
+    cutoff = now - window_seconds
+    while bucket and bucket[0] < cutoff:
+        bucket.popleft()
+    if len(bucket) >= max_requests:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limit exceeded ({max_requests} requests per {window_seconds // 60} min). Please try again later.",
+        )
+    bucket.append(now)
+
+
+# ---------- Security Audit Logging ----------
+def log_audit_event(
+    db: Session,
+    action: str,
+    summary: str,
+    actor_id: str | None = None,
+    event_id: str | None = None,
+    ip_address: str | None = None,
+):
+    """Persist a non-sensitive audit entry (never store selfies, passwords, or embeddings)."""
+    from app.models.entities import AuditLog
+    try:
+        db.add(AuditLog(
+            actor_id=actor_id,
+            event_id=event_id,
+            action=action,
+            summary=summary[:500],
+            ip_address=ip_address,
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
