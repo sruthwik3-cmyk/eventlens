@@ -51,14 +51,31 @@ export function PhotoGalleryAdminPage() {
   }, []);
 
   /* Load photos + WebSocket on event change */
-  const loadPhotos = (evId: string) => {
+  const loadPhotos = (evId: string, silent = false) => {
     if (!evId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     api.get<PhotographItem[]>(`/events/${evId}/photos`)
       .then((res) => setPhotos(res.data))
-      .catch((err) => showToast(err.message, 'error'))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!silent) showToast(err.message, 'error');
+      })
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
   };
+
+  /* Auto-poll whenever any photo is pending or processing (fallback if WebSocket drops on mobile) */
+  useEffect(() => {
+    if (!selectedEvent) return;
+    const hasInFlight = photos.some(
+      (p) => p.processing_status === 'pending' || p.processing_status === 'processing'
+    );
+    if (!hasInFlight) return;
+    const timer = setInterval(() => {
+      loadPhotos(selectedEvent, true);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [selectedEvent, photos]);
 
   useEffect(() => {
     if (!selectedEvent) return;
@@ -73,10 +90,11 @@ export function PhotoGalleryAdminPage() {
           const msg = JSON.parse(evt.data);
           if (msg.type === 'processing_progress') {
             setProcessMsg(`🔍 Processing ${msg.processed}/${msg.total} photos · ${msg.faces_found ?? 0} faces found`);
+            loadPhotos(selectedEvent, true);
           } else if (msg.type === 'processing_complete') {
             setProcessMsg(`✅ ${msg.message}`);
             showToast(msg.message, 'success');
-            loadPhotos(selectedEvent);
+            loadPhotos(selectedEvent, true);
             setTimeout(() => setProcessMsg(null), 5000);
           }
         } catch {}
