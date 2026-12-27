@@ -81,23 +81,30 @@ def serialize_event(event: Event, db: Session) -> EventResponse:
 
 @router.get("/stats/dashboard")
 def admin_dashboard_stats(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
-    total_events = db.query(Event).count()
-    active_events = db.query(Event).filter(Event.is_active.is_(True)).count()
-    total_photos = db.query(Photograph).count()
-    processed_photos = (
-        db.query(Photograph)
-        .filter(Photograph.processing_status.in_(["completed", "no_faces"]))
-        .count()
+    my_event_ids = [r[0] for r in db.query(Event.id).filter(Event.created_by == user.id).all()]
+    total_events = len(my_event_ids)
+    active_events = (
+        db.query(Event).filter(Event.created_by == user.id, Event.is_active.is_(True)).count()
+        if my_event_ids else 0
     )
-    failed_photos = db.query(Photograph).filter(Photograph.processing_status == "failed").count()
-    pending_photos = db.query(Photograph).filter(Photograph.processing_status == "pending").count()
-    total_faces = db.query(DetectedFace).count()
+    if my_event_ids:
+        total_photos = db.query(Photograph).filter(Photograph.event_id.in_(my_event_ids)).count()
+        processed_photos = (
+            db.query(Photograph)
+            .filter(Photograph.event_id.in_(my_event_ids), Photograph.processing_status.in_(["completed", "no_faces"]))
+            .count()
+        )
+        failed_photos = db.query(Photograph).filter(Photograph.event_id.in_(my_event_ids), Photograph.processing_status == "failed").count()
+        pending_photos = db.query(Photograph).filter(Photograph.event_id.in_(my_event_ids), Photograph.processing_status == "pending").count()
+        total_faces = db.query(DetectedFace).filter(DetectedFace.event_id.in_(my_event_ids)).count()
+        total_searches = db.query(FaceSearch).filter(FaceSearch.event_id.in_(my_event_ids)).count()
+        recent_events = db.query(Event).filter(Event.created_by == user.id).order_by(Event.created_at.desc()).limit(5).all()
+        recent_photos = db.query(Photograph).filter(Photograph.event_id.in_(my_event_ids)).order_by(Photograph.created_at.desc()).limit(6).all()
+        recent_searches = db.query(FaceSearch).filter(FaceSearch.event_id.in_(my_event_ids)).order_by(FaceSearch.created_at.desc()).limit(6).all()
+    else:
+        total_photos = processed_photos = failed_photos = pending_photos = total_faces = total_searches = 0
+        recent_events = recent_photos = recent_searches = []
     total_customers = db.query(Profile).filter(Profile.role == "customer").count()
-    total_searches = db.query(FaceSearch).count()
-
-    recent_events = db.query(Event).order_by(Event.created_at.desc()).limit(5).all()
-    recent_photos = db.query(Photograph).order_by(Photograph.created_at.desc()).limit(6).all()
-    recent_searches = db.query(FaceSearch).order_by(FaceSearch.created_at.desc()).limit(6).all()
 
     return {
         "totals": {
@@ -224,14 +231,18 @@ def create_event(
 
 @router.get("", response_model=list[EventResponse])
 def list_events(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
-    """Admin-only event listing (no public event catalogue exposed)."""
-    events = db.query(Event).order_by(Event.created_at.desc()).all()
+    """Strict organizer privacy: return ONLY events owned by the signed-in account."""
+    events = db.query(Event).filter(Event.created_by == user.id).order_by(Event.created_at.desc()).all()
     return [serialize_event(e, db) for e in events]
 
 
 @router.get("/audit-logs/all")
 def list_audit_logs(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
-    logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(100).all()
+    my_event_ids = [r[0] for r in db.query(Event.id).filter(Event.created_by == user.id).all()]
+    q = db.query(AuditLog).filter(
+        (AuditLog.actor_id == user.id) | (AuditLog.event_id.in_(my_event_ids) if my_event_ids else False)
+    )
+    logs = q.order_by(AuditLog.created_at.desc()).limit(100).all()
     return [
         {
             "id": l.id,
@@ -260,7 +271,7 @@ def cleanup_stale_jobs(user: Profile = Depends(require_admin), db: Session = Dep
 
 @router.get("/{event_id}", response_model=EventResponse)
 def get_event(event_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
-    event = db.query(Event).filter(Event.id == event_id).first()
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     return serialize_event(event, db)
@@ -274,7 +285,7 @@ def update_event(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    event = db.query(Event).filter(Event.id == event_id).first()
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
 
@@ -316,7 +327,7 @@ def delete_event(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    event = db.query(Event).filter(Event.id == event_id).first()
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     name = event.name
@@ -357,7 +368,7 @@ async def upload_event_cover(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    event = db.query(Event).filter(Event.id == event_id).first()
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     data = await file.read()

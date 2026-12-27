@@ -67,7 +67,7 @@ async def upload_photos(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    event = db.query(Event).filter(Event.id == event_id).first()
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
 
@@ -205,6 +205,9 @@ def list_event_photos(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
     q = db.query(Photograph).filter(Photograph.event_id == event_id)
     if status_filter:
         q = q.filter(Photograph.processing_status == status_filter)
@@ -277,6 +280,9 @@ def delete_photo(photo_id: str, user: Profile = Depends(require_admin), db: Sess
     photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photograph not found.")
+    owner_ev = db.query(Event).filter(Event.id == photo.event_id, Event.created_by == user.id).first()
+    if not owner_ev:
+        raise HTTPException(status_code=403, detail="You do not have permission to delete this photograph.")
     # Delete from Supabase Storage or local filesystem
     delete_photo_from_supabase(photo.storage_path, photo.thumbnail_path)
     db.delete(photo)
@@ -286,6 +292,11 @@ def delete_photo(photo_id: str, user: Profile = Depends(require_admin), db: Sess
 
 @router.get("/photos/{photo_id}/faces", response_model=list[FaceResponse])
 def list_photo_faces(photo_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photograph not found.")
+    if not db.query(Event).filter(Event.id == photo.event_id, Event.created_by == user.id).first():
+        raise HTTPException(status_code=403, detail="Access denied to another organizer's event.")
     faces = db.query(DetectedFace).filter(DetectedFace.photograph_id == photo_id).all()
     return [
         FaceResponse(
@@ -329,6 +340,9 @@ async def process_event_batch(
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
 
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
     q = db.query(Photograph).filter(Photograph.event_id == event_id)
     if not reprocess_all:
         q = q.filter(Photograph.processing_status.in_(["pending", "failed"]))

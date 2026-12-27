@@ -5,6 +5,7 @@ import numpy as np
 from app.core.security import require_admin
 from app.database.session import get_db
 from app.models.entities import (
+    Event,
     DetectedFace,
     FacialEmbedding,
     Photograph,
@@ -35,20 +36,43 @@ def get_dmml_analytics(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    emb_q = db.query(FacialEmbedding)
-    face_q = db.query(DetectedFace)
-    photo_q = db.query(Photograph)
-    search_q = db.query(FaceSearch)
-    res_q = db.query(FaceSearchResult)
-
+    my_event_ids = [r[0] for r in db.query(Event.id).filter(Event.created_by == user.id).all()]
     if event_id:
-        emb_q = emb_q.filter(FacialEmbedding.event_id == event_id)
-        face_q = face_q.filter(DetectedFace.event_id == event_id)
-        photo_q = photo_q.filter(Photograph.event_id == event_id)
-        search_q = search_q.filter(FaceSearch.event_id == event_id)
-        res_q = res_q.join(FaceSearch, FaceSearchResult.search_id == FaceSearch.id).filter(
-            FaceSearch.event_id == event_id
-        )
+        if event_id not in my_event_ids:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        target_ids = [event_id]
+    else:
+        target_ids = my_event_ids
+
+    if not target_ids:
+        return {
+            "model_info": get_face_pipeline().get_model_info(),
+            "total_embeddings": 0,
+            "total_detected_faces": 0,
+            "total_photographs": 0,
+            "processed_photographs": 0,
+            "failed_photographs": 0,
+            "no_face_photographs": 0,
+            "near_duplicate_count": 0,
+            "mismatch_reports_count": 0,
+            "processing_success_rate": 0.0,
+            "avg_processing_time_ms": 0.0,
+            "total_searches": 0,
+            "avg_knn_latency_ms": 0.0,
+            "avg_similarity_score": None,
+            "num_clusters": 0,
+            "labeled_faces_count": 0,
+            "similarity_distribution": [],
+            "cluster_distribution": [],
+        }
+
+    emb_q = db.query(FacialEmbedding).filter(FacialEmbedding.event_id.in_(target_ids))
+    face_q = db.query(DetectedFace).filter(DetectedFace.event_id.in_(target_ids))
+    photo_q = db.query(Photograph).filter(Photograph.event_id.in_(target_ids))
+    search_q = db.query(FaceSearch).filter(FaceSearch.event_id.in_(target_ids))
+    res_q = db.query(FaceSearchResult).join(FaceSearch, FaceSearchResult.search_id == FaceSearch.id).filter(
+        FaceSearch.event_id.in_(target_ids)
+    )
 
     total_embeddings = emb_q.count()
     total_faces = face_q.count()

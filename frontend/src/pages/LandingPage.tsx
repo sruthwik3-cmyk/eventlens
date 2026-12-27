@@ -77,34 +77,34 @@ const steps = [
   },
   {
     num: '02', icon: Cpu, color: '#8b5cf6',
-    title: 'AI Extracts Face Embeddings',
-    desc: 'YuNet neural network detects every face with 5-point landmark alignment. SFace extracts L2-normalized 128-D embeddings stored securely per event in SQLite.',
-    image: 'https://images.unsplash.com/photo-1620712943543-bcc4688e7485?w=700&q=85',
-    tags: ['YuNet Detection', 'SFace 128-D', 'L2 Normalized'],
+    title: 'Instant Smart Indexing',
+    desc: 'EventLens automatically spots every face across solo and group photographs — organizing your entire event gallery quietly in the background.',
+    image: 'https://images.unsplash.com/photo-1523580494863-6f3031224c94?w=800&q=85',
+    tags: ['Group Photos', 'Fast Processing', 'Quality Check'],
   },
   {
     num: '03', icon: QrCode, color: '#06b6d4',
     title: 'Share the Unique QR Code',
-    desc: 'Every event gets a cryptographically unique access token. Download a high-res PNG or printable PDF poster. Regenerate or revoke access in one click.',
-    image: 'https://images.unsplash.com/photo-1596526131083-e8c633964948?w=700&q=85',
+    desc: 'Every event receives its own private, unguessable QR link. Download a crisp PNG or printable PDF poster and display it at the venue.',
+    image: 'https://images.unsplash.com/photo-1511578314322-379afb476865?w=800&q=85',
     tags: ['PNG Download', 'PDF Poster', 'One-click Revoke'],
   },
   {
     num: '04', icon: ScanFace, color: '#10b981',
     title: 'Selfie → Instant Gallery',
-    desc: 'Attendees scan QR, give biometric consent, upload a selfie. KNN + Cosine Similarity return every matching photo — deduplicated and ranked by similarity score.',
-    image: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=700&q=85',
-    tags: ['KNN Search', 'Cosine Similarity', 'ZIP Download'],
+    desc: 'Guests simply scan the QR code, take or upload a selfie, and instantly view and download every photo they appear in — no app install needed.',
+    image: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=800&q=85',
+    tags: ['No App Needed', 'Instant Results', 'ZIP Download'],
   },
 ];
 
 const features = [
-  { icon: ScanFace,    color: '#6366f1', title: 'Real Face Recognition',      desc: 'YuNet 5-landmark detection + SFace 128-D neural embeddings. InsightFace ArcFace plug-in supported for 512-D.' },
-  { icon: BarChart3,   color: '#8b5cf6', title: 'Genuine DMML Core',          desc: 'Real KNN search, vectorized Cosine Similarity, K-Means with PCA scatter, full Precision/Recall/F1 evaluation.' },
-  { icon: QrCode,      color: '#06b6d4', title: 'Smart QR Generation',        desc: 'Cryptographically unique tokens per event. PNG & PDF download. Real-time scan tracking. Instant revoke.' },
-  { icon: ShieldCheck, color: '#10b981', title: 'Privacy-First Biometrics',   desc: 'Selfies processed in memory only — never written to disk. Explicit consent required. Configurable retention.' },
-  { icon: Lock,        color: '#f59e0b', title: 'Configurable Access Guards', desc: 'Passcode, institution email domain lock, expiry dates, per-IP rate limiting, download permission toggle.' },
-  { icon: Layers,      color: '#ef4444', title: 'Real-Time Processing',       desc: 'WebSocket live progress for batch uploads, face detection jobs, and search results. No page refresh needed.' },
+  { icon: ScanFace,    color: '#6366f1', title: 'Find Yourself in Seconds',   desc: 'Skip scrolling through thousands of photos. Upload one clear selfie and discover every moment you were part of.' },
+  { icon: ShieldCheck, color: '#8b5cf6', title: 'Private Event Isolation',    desc: 'Every organizer sees only their own events, and every QR code searches only that single event gallery.' },
+  { icon: QrCode,      color: '#06b6d4', title: 'Unique QR Per Event',        desc: 'Generate, print, activate, deactivate, or regenerate unique event QR posters anytime with live scan counts.' },
+  { icon: Lock,        color: '#10b981', title: 'Public or Passcode Access',  desc: 'Keep college fests open to QR visitors, or lock internal department events with a hashed organizer passcode.' },
+  { icon: BarChart3,   color: '#f59e0b', title: 'Organize Effortlessly',      desc: 'Automatic duplicate detection, blur warnings, event analytics, and clean gallery management in one place.' },
+  { icon: Layers,      color: '#ef4444', title: 'Works on Every Device',      desc: 'Designed for phones, tablets, laptops, and desktops with instant camera capture and one-click ZIP downloads.' },
 ];
 
 const testimonials = [
@@ -123,10 +123,10 @@ const galleryImgs = [
 ];
 
 const techTags = [
-  '🔍 OpenCV YuNet', '🧠 SFace Neural Net', '📐 Scikit-learn KNN',
-  '📊 Cosine Similarity', '🎯 K-Means + PCA', '🔐 HMAC Signed URLs',
-  '⚡ FastAPI Backend', '🗄️ SQLite + PostgreSQL', '🔄 WebSocket Live',
-  '🎨 React + TypeScript', '🛡️ SHA-256 Dedup', '🔑 JWT Auth',
+  '🎉 College Fests & Cultural Nights', '📸 Instant Selfie Photo Finder', '📲 Unique QR Code Per Event',
+  '📦 One-Click ZIP Downloads', '🔒 Private & Passcode Protected', '🎓 Graduation & Farewells',
+  '💍 Weddings & Celebrations', '⚡ Zero Selfie Storage', '📱 Works on Any Smartphone',
+  '🎤 Tech Summits & Conferences', '🛡️ Organizer Privacy Isolation', '✨ Your Memories in Seconds',
 ];
 
 /* ═══════════════════════════════════════════════════════ */
@@ -423,30 +423,30 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* ══════════════ DMML SECTION ══════════════ */}
+      {/* ══════════════ WHY EVENTLENS SECTION ══════════════ */}
       <section id="dmml" className="py-20 max-w-7xl mx-auto px-5 sm:px-8 lg:px-10 w-full">
         <div className="grid lg:grid-cols-2 gap-14 items-center">
 
           {/* Left */}
           <div className="sr-left space-y-6">
             <span className="text-xs font-bold uppercase tracking-widest block" style={{ color: '#818cf8' }}>
-              Data Mining &amp; Machine Learning
+              Why Choose EventLens
             </span>
-            <h2 className="text-4xl sm:text-5xl font-display font-extrabold text-white">
-              Real Algorithms.<br />
-              <span className="text-grad">Zero Hardcoded</span> Scores.
+            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-display font-extrabold text-white">
+              Made for Real Events.<br />
+              <span className="text-grad">Built for Every Guest.</span>
             </h2>
             <p className="text-zinc-400 leading-relaxed">
-              EventLens cleanly separates deep-learning feature extraction from DMML.
-              Pretrained neural networks handle detection and embedding. Scikit-learn
-              handles all retrieval, clustering, and evaluation.
+              Whether it is a 2,000-student college fest, a farewell night, or a family wedding,
+              EventLens turns scattered camera rolls into instant, private personal memories —
+              with zero effort for your attendees.
             </p>
             <div className="space-y-3">
               {[
-                { label: 'KNN Search',         desc: 'sklearn NearestNeighbors · cosine metric · configurable K', color: '#6366f1' },
-                { label: 'Cosine Similarity',  desc: '(A·B)/(‖A‖×‖B‖) — vectorized NumPy brute-force baseline', color: '#8b5cf6' },
-                { label: 'K-Means + PCA',      desc: '2D scatter plot · elbow curve · silhouette score', color: '#06b6d4' },
-                { label: 'Model Evaluation',   desc: 'Precision · Recall · F1 · Confusion Matrix · FMR · FNMR', color: '#10b981' },
+                { label: 'No App Downloads',     desc: 'Open the event straight from your phone camera QR scan', color: '#6366f1' },
+                { label: 'No Endless Scrolling', desc: 'Upload one selfie and skip hunting through thousands of pictures', color: '#8b5cf6' },
+                { label: 'Complete Privacy',     desc: 'Your selfie is discarded immediately, and every organizer owns only their events', color: '#06b6d4' },
+                { label: 'Effortless Sharing',   desc: 'Download single favorites or your entire collection in one ZIP file', color: '#10b981' },
               ].map((item) => (
                 <div key={item.label} className="flex items-start gap-3 p-4 rounded-xl"
                   style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid rgba(255,255,255,0.05)' }}>
@@ -459,28 +459,28 @@ export function LandingPage() {
               ))}
             </div>
             <Link to="/admin/login" className="btn-xl inline-flex">
-              Explore DMML Dashboard <ArrowRight className="w-4 h-4" />
+              Host Your Event Free <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
 
           {/* Right */}
-          <div className="sr-right grid grid-cols-2 gap-4">
+          <div className="sr-right grid grid-cols-2 gap-3 sm:gap-4">
             {[
-              { label: 'Detection',  value: 'YuNet',  sub: '5-landmark',    color: '#6366f1', icon: Eye },
-              { label: 'Embeddings', value: 'SFace',  sub: '128-D vectors', color: '#8b5cf6', icon: Cpu },
-              { label: 'Retrieval',  value: 'KNN',    sub: 'Cosine dist',   color: '#06b6d4', icon: Zap },
-              { label: 'Clustering', value: 'KMeans', sub: 'PCA + Sil',     color: '#10b981', icon: BarChart3 },
-              { label: 'Evaluation', value: 'F1',     sub: 'P · R · FMR',   color: '#f59e0b', icon: TrendingUp },
-              { label: 'Baseline',   value: 'BF',     sub: 'Brute-force',   color: '#ef4444', icon: Layers },
+              { label: 'Access',     value: '1 Scan',  sub: 'Unique QR code',    color: '#6366f1', icon: QrCode },
+              { label: 'Experience', value: '1 Selfie', sub: 'No guest login',   color: '#8b5cf6', icon: ScanFace },
+              { label: 'Security',   value: 'Private', sub: 'Passcode option',   color: '#06b6d4', icon: Lock },
+              { label: 'Delivery',   value: 'ZIP',     sub: 'Instant downloads', color: '#10b981', icon: Layers },
+              { label: 'Events',     value: 'Any Size', sub: 'Fests & weddings', color: '#f59e0b', icon: TrendingUp },
+              { label: 'Privacy',    value: 'Zero',    sub: 'Selfie retention',  color: '#ef4444', icon: ShieldCheck },
             ].map((card, i) => (
               <div key={card.label}
-                className={`glow-card p-5 text-center sr sr-d${(i % 3) + 1}`}>
+                className={`glow-card p-4 sm:p-5 text-center min-w-0 sr sr-d${(i % 3) + 1}`}>
                 <div className="w-10 h-10 rounded-xl mx-auto flex items-center justify-center mb-3"
                   style={{ background: `${card.color}14` }}>
                   <card.icon className="w-5 h-5" style={{ color: card.color }} />
                 </div>
                 <p className="text-xs text-zinc-500 mb-1">{card.label}</p>
-                <p className="text-2xl font-display font-extrabold text-white">{card.value}</p>
+                <p className="text-lg sm:text-2xl font-display font-extrabold text-white">{card.value}</p>
                 <p className="text-[11px] text-zinc-500 mt-1">{card.sub}</p>
               </div>
             ))}
