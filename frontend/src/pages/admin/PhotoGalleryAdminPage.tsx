@@ -196,7 +196,7 @@ export function PhotoGalleryAdminPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select value={selectedEvent} onChange={(e) => setSelectedEvent(e.target.value)}
-            className="input-field w-auto min-w-[220px] text-sm">
+            className="input-field w-full sm:w-auto sm:min-w-[220px] text-sm">
             <option value="">Select Event</option>
             {events.map((ev) => (
               <option key={ev.id} value={ev.id}>{ev.name} ({ev.event_code})</option>

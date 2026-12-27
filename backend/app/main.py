@@ -182,6 +182,9 @@ if _frontend_dist:
             if target.is_relative_to(_frontend_dist) and target.is_file():
                 return FileResponse(target)
 
-        return FileResponse(_frontend_dist / "index.html")
+        return FileResponse(
+            _frontend_dist / "index.html",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 else:
     logger.info("No built frontend dist found — running in API-only mode.")

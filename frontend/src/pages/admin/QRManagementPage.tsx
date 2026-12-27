@@ -81,7 +81,7 @@ export function QRManagementPage() {
         <select
           value={selectedEvent}
           onChange={(e) => setSelectedEvent(e.target.value)}
-          className="input-field w-auto min-w-[240px]"
+          className="input-field w-full sm:w-auto sm:min-w-[240px]"
         >
           {events.map((ev) => (
             <option key={ev.id} value={ev.id}>{ev.name} ({ev.event_code})</option>

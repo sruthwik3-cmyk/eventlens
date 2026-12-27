@@ -168,7 +168,7 @@ export function LandingPage() {
                 AI Face Recognition · QR Access · DMML Analytics
               </span>
 
-              <h1 className="text-5xl sm:text-6xl xl:text-7xl font-display font-extrabold leading-[1.04] tracking-tight">
+              <h1 className="text-3xl sm:text-5xl lg:text-6xl xl:text-7xl font-display font-extrabold leading-[1.06] tracking-tight">
                 Your Event<br />Memories,{' '}
                 <span className="text-shimmer">One QR Code</span><br />Away.
               </h1>
@@ -302,18 +302,18 @@ export function LandingPage() {
       </div>
 
       {/* ══════════════ STATS ══════════════ */}
-      <section className="py-16 max-w-7xl mx-auto px-5 sm:px-8 lg:px-10 w-full">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
+      <section className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 w-full">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
           {stats.map((s, i) => (
             <div key={s.label} className={`stat-card sr sr-d${i + 1}`}>
-              <div className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center mb-4"
+              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl mx-auto flex items-center justify-center mb-3 sm:mb-4"
                 style={{ background: s.bg }}>
-                <s.icon className="w-5 h-5" style={{ color: s.color }} />
+                <s.icon className="w-4 h-4 sm:w-5 sm:h-5" style={{ color: s.color }} />
               </div>
-              <p className="text-xl sm:text-3xl lg:text-4xl font-display font-extrabold text-white tracking-tight break-words">
+              <p className="text-lg sm:text-3xl lg:text-4xl font-display font-extrabold text-white tracking-tight leading-tight">
                 <Counter to={s.value} suffix={s.suffix} />
               </p>
-              <p className="text-xs text-zinc-500 mt-2 font-medium">{s.label}</p>
+              <p className="text-[11px] sm:text-xs text-zinc-500 mt-1.5 sm:mt-2 font-medium leading-snug">{s.label}</p>
             </div>
           ))}
         </div>
@@ -329,7 +329,7 @@ export function LandingPage() {
           <span className="text-xs font-bold uppercase tracking-widest mb-3 block" style={{ color: '#818cf8' }}>
             How It Works
           </span>
-          <h2 className="text-4xl sm:text-5xl font-display font-extrabold text-white">
+          <h2 className="text-2xl sm:text-4xl lg:text-5xl font-display font-extrabold text-white">
             Four Steps to Your Memories
           </h2>
           <p className="text-zinc-400 mt-3 max-w-lg mx-auto">
@@ -399,7 +399,7 @@ export function LandingPage() {
             <span className="text-xs font-bold uppercase tracking-widest mb-3 block" style={{ color: '#818cf8' }}>
               Platform Features
             </span>
-            <h2 className="text-4xl sm:text-5xl font-display font-extrabold text-white">
+            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-display font-extrabold text-white">
               Built for Real Events &amp; Academic Rigor
             </h2>
           </div>
