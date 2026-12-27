@@ -154,6 +154,12 @@ def create_event(
 
     domain = payload.allowed_email_domain.strip().lower().lstrip("@") if payload.allowed_email_domain else None
 
+    if payload.access_type == "private" and (not payload.passcode or len(payload.passcode.strip()) < 4):
+        raise HTTPException(
+            status_code=400,
+            detail="A private event requires a passcode of at least 4 characters.",
+        )
+
     event = Event(
         event_code=code,
         organization_id=user.organization_id,
@@ -275,7 +281,14 @@ def update_event(
     update_data = payload.model_dump(exclude_unset=True)
     if "passcode" in update_data:
         raw_pass = update_data.pop("passcode")
-        event.access_passcode_hash = hash_password(raw_pass) if raw_pass else None
+        if raw_pass and len(raw_pass.strip()) >= 4:
+            event.access_passcode_hash = hash_password(raw_pass.strip())
+        elif raw_pass is not None and raw_pass.strip() != "":
+            raise HTTPException(status_code=400, detail="Event passcode must be at least 4 characters.")
+    if update_data.get("access_type") == "public":
+        event.access_passcode_hash = None
+    elif update_data.get("access_type") == "private" and not event.access_passcode_hash:
+        raise HTTPException(status_code=400, detail="Provide a passcode (min 4 chars) when switching an event to Private.")
     if "allowed_email_domain" in update_data and update_data["allowed_email_domain"] is not None:
         update_data["allowed_email_domain"] = update_data["allowed_email_domain"].strip().lower().lstrip("@") or None
 

@@ -4,7 +4,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.security import require_admin, generate_event_token, log_audit_event
+from app.core.security import (
+    require_admin,
+    generate_event_token,
+    log_audit_event,
+    verify_password,
+    create_event_access_jwt,
+    check_rate_limit,
+)
+from pydantic import BaseModel
 from app.database.session import get_db
 from app.models.entities import Event, EventAccessToken, Photograph, DetectedFace, Profile
 from app.schemas.schemas import QRResponse, QRStatusUpdateRequest
@@ -180,7 +188,7 @@ def resolve_event_by_token(event_token: str, response: Response, db: Session = D
         "event_date": event.event_date,
         "expires_at": event.expires_at,
         "access_type": event.access_type,
-        "requires_passcode": bool(event.access_passcode_hash),
+        "requires_passcode": bool(event.access_type == "private" and event.access_passcode_hash),
         "requires_email_domain": event.allowed_email_domain,
         "allow_downloads": event.allow_downloads if event.allow_downloads is not None else True,
         "retention_days": event.retention_days or 30,
@@ -190,4 +198,57 @@ def resolve_event_by_token(event_token: str, response: Response, db: Session = D
         "is_active": event.is_active,
         "qr_token": tok.token,
         "scan_count": tok.scan_count,
+    }
+
+
+class PasscodeVerifyRequest(BaseModel):
+    passcode: str
+
+
+@router.post("/e/{event_token}/verify-passcode")
+def verify_private_event_passcode(
+    event_token: str,
+    payload: PasscodeVerifyRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Server-side passcode verification for private events with rate limiting."""
+    tok = db.query(EventAccessToken).filter(EventAccessToken.token == event_token).first()
+    if not tok or not tok.is_active:
+        raise HTTPException(status_code=404, detail="Invalid or deactivated QR code.")
+
+    event = db.query(Event).filter(Event.id == tok.event_id).first()
+    if not event or not event.is_active:
+        raise HTTPException(status_code=410, detail="This event is currently inactive.")
+
+    client_ip = request.client.host if request.client else "unknown"
+    check_rate_limit(key=f"passcode:{event.id}:{client_ip}", max_requests=10, window_seconds=900)
+
+    if event.access_type != "private" or not event.access_passcode_hash:
+        return {
+            "verified": True,
+            "event_access_token": create_event_access_jwt(event.id),
+        }
+
+    if not payload.passcode or not verify_password(payload.passcode, event.access_passcode_hash):
+        log_audit_event(
+            db,
+            action="PRIVATE_PASSCODE_FAILED",
+            summary=f"Failed passcode attempt for private event '{event.name}'",
+            event_id=event.id,
+            ip_address=client_ip,
+        )
+        raise HTTPException(status_code=403, detail="Incorrect event passcode. Please try again.")
+
+    access_jwt = create_event_access_jwt(event.id)
+    log_audit_event(
+        db,
+        action="PRIVATE_PASSCODE_VERIFIED",
+        summary=f"Authorized private event access for '{event.name}'",
+        event_id=event.id,
+        ip_address=client_ip,
+    )
+    return {
+        "verified": True,
+        "event_access_token": access_jwt,
     }

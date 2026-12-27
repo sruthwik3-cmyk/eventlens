@@ -272,22 +272,38 @@
 }
 
 /* =========================================
-   INPUTS & CARDS (admin/auth pages)
+   INPUTS & CARDS (in @layer components so Tailwind utilities like pl-10 win!)
    ========================================= */
-.input-field {
-  width: 100%; border-radius: 12px; padding: 10px 14px; font-size: 14px;
-  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
-  color: white; outline: none; transition: all 0.2s;
-}
-.input-field::placeholder { color: rgba(255,255,255,0.3); }
-.input-field:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,0.2); }
-
-/* Light mode input override */
-.bg-white .input-field, .bg-slate-50 .input-field {
-  background: white; border-color: #e2e8f0; color: #0f172a;
-}
-.bg-white .input-field::placeholder, .bg-slate-50 .input-field::placeholder {
-  color: #94a3b8;
+@layer components {
+  .input-field {
+    @apply w-full rounded-xl px-3.5 py-2.5 text-sm outline-none transition-all border;
+    background: rgba(255,255,255,0.06);
+    border-color: rgba(255,255,255,0.12);
+    color: #f8fafc;
+  }
+  .input-field::placeholder {
+    color: rgba(255,255,255,0.4);
+  }
+  .input-field:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99,102,241,0.2);
+  }
+  .input-field option {
+    background: #18181b;
+    color: #f8fafc;
+  }
+  html:not(.dark) .input-field {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+  }
+  html:not(.dark) .input-field::placeholder {
+    color: #94a3b8;
+  }
+  html:not(.dark) .input-field option {
+    background: #ffffff;
+    color: #0f172a;
+  }
 }
 
 .card-surface {
@@ -323,9 +339,15 @@
   border-radius: 20px;
   background: rgba(255,255,255,0.03);
   border: 1px solid rgba(255,255,255,0.07);
-  padding: 28px 24px;
+  padding: 20px 12px;
   text-align: center;
+  overflow: hidden;
   transition: all 0.3s ease;
+}
+@media (min-width: 640px) {
+  .stat-card {
+    padding: 28px 24px;
+  }
 }
 .stat-card:hover {
   background: rgba(99,102,241,0.07);

@@ -23,6 +23,13 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail loudly in production instead of silently falling back to SQLite/local storage
+    if settings.ENVIRONMENT.lower() == "production":
+        if not settings.use_postgres:
+            raise RuntimeError("PRODUCTION CONFIGURATION ERROR: DATABASE_URL must point to PostgreSQL/Supabase when ENVIRONMENT=production.")
+        if not settings.supabase_configured:
+            raise RuntimeError("PRODUCTION CONFIGURATION ERROR: SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY are required when ENVIRONMENT=production.")
+
     # 1. Database
     init_db()
     db_status = test_connection()

@@ -147,6 +147,30 @@ def build_signed_photo_url(photo_id: str, thumb: bool = False, download: bool = 
     return f"/api/photos/{photo_id}/file?sig={sig}&exp={exp}{t_flag}"
 
 
+# ---------- Event-Scoped Private Access Token ----------
+def create_event_access_jwt(event_id: str, expires_minutes: int = 120) -> str:
+    """Short-lived JWT strictly scoped to a single verified private event."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=expires_minutes)
+    payload = {
+        "type": "event_access",
+        "event_id": event_id,
+        "exp": expire,
+        "iat": datetime.now(timezone.utc),
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def verify_event_access_jwt(token: str | None, expected_event_id: str) -> bool:
+    """Verify that an event-scoped access token is valid and matches the exact event."""
+    if not token:
+        return False
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        return payload.get("type") == "event_access" and payload.get("event_id") == expected_event_id
+    except Exception:
+        return False
+
+
 # ---------- Sliding-Window In-Memory Rate Limiter ----------
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
 

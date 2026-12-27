@@ -310,7 +310,7 @@ export function LandingPage() {
                 style={{ background: s.bg }}>
                 <s.icon className="w-5 h-5" style={{ color: s.color }} />
               </div>
-              <p className="text-4xl sm:text-5xl font-display font-extrabold text-white">
+              <p className="text-xl sm:text-3xl lg:text-4xl font-display font-extrabold text-white tracking-tight break-words">
                 <Counter to={s.value} suffix={s.suffix} />
               </p>
               <p className="text-xs text-zinc-500 mt-2 font-medium">{s.label}</p>

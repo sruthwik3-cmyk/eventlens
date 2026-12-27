@@ -60,7 +60,7 @@ def admin_bootstrap_status(db: Session = Depends(get_db)):
     has_admin = db.query(Profile).filter(Profile.role == "admin").count() > 0
     return {
         "has_admin": has_admin,
-        "invite_code_required": has_admin,
+        "invite_code_required": False,
     }
 
 
@@ -73,25 +73,16 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     if existing:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
 
-    # Controlled admin registration: allow first-run bootstrap OR require valid ADMIN_INVITE_CODE
     org_id = None
-    if payload.role == "admin":
-        existing_admins = db.query(Profile).filter(Profile.role == "admin").count()
-        if existing_admins > 0:
-            if not payload.invite_code or payload.invite_code.strip() != settings.ADMIN_INVITE_CODE:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Valid organizer invite code is required to register an administrator account.",
-                )
-        if payload.organization_name and payload.organization_name.strip():
-            org_name = payload.organization_name.strip()
-            slug = _slugify(org_name)
-            org = db.query(Organization).filter(Organization.slug == slug).first()
-            if not org:
-                org = Organization(name=org_name, slug=slug)
-                db.add(org)
-                db.flush()
-            org_id = org.id
+    if payload.role == "admin" and payload.organization_name and payload.organization_name.strip():
+        org_name = payload.organization_name.strip()
+        slug = _slugify(org_name)
+        org = db.query(Organization).filter(Organization.slug == slug).first()
+        if not org:
+            org = Organization(name=org_name, slug=slug)
+            db.add(org)
+            db.flush()
+        org_id = org.id
 
     user = Profile(
         full_name=payload.full_name.strip(),
@@ -277,17 +268,17 @@ async def google_login_callback(
             return RedirectResponse(
                 url=f"{fe_login}?{urlencode({'google_error': 'This organizer account is deactivated.'})}"
             )
+        # Ensure existing organizer profile stays up to date without duplicates
         if user.role != "admin":
             return RedirectResponse(
-                url=f"{fe_login}?{urlencode({'google_error': 'This Google account is not registered as an organizer.'})}"
+                url=f"{fe_login}?{urlencode({'google_error': 'This Google account is registered with a non-organizer role.'})}"
             )
+        user.email_verified = True
+        if info.get("picture") and not user.avatar_url:
+            user.avatar_url = info.get("picture")
+        db.commit()
     else:
-        # Preserve strict security: only allow auto-create on first-run bootstrap
-        existing_admins = db.query(Profile).filter(Profile.role == "admin").count()
-        if existing_admins > 0:
-            return RedirectResponse(
-                url=f"{fe_login}?{urlencode({'google_error': f'No organizer account found for {email}. Register first with your Organizer Invite Code.'})}"
-            )
+        # Automatically create a new organizer profile for any verified Google account
         user = Profile(
             full_name=info.get("name") or email.split("@")[0],
             email=email,
@@ -300,6 +291,12 @@ async def google_login_callback(
         db.add(user)
         db.commit()
         db.refresh(user)
+        log_audit_event(
+            db,
+            action="GOOGLE_ORGANIZER_CREATED",
+            summary=f"Created new organizer account via Google OAuth ({user.email})",
+            actor_id=user.id,
+        )
 
     jwt_token = create_access_token(user.id, user.role, user.email)
     log_audit_event(

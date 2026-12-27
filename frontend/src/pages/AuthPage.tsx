@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Lock, Mail, User, Building2, KeyRound, ArrowRight } from 'lucide-react';
+import { Lock, Mail, User, Building2, ArrowRight } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -18,9 +18,7 @@ export function AuthPage({ portal, defaultMode = 'login' }: AuthPageProps) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [orgName, setOrgName] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
   const [consent, setConsent] = useState(false);
-  const [inviteRequired, setInviteRequired] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   const { login, register, refreshProfile } = useAuth();
@@ -62,15 +60,6 @@ export function AuthPage({ portal, defaultMode = 'login' }: AuthPageProps) {
     setMode(defaultMode);
   }, [defaultMode]);
 
-  useEffect(() => {
-    if (portal === 'admin') {
-      api
-        .get('/auth/admin-bootstrap-status')
-        .then((res) => setInviteRequired(Boolean(res.data.invite_code_required)))
-        .catch(() => setInviteRequired(true));
-    }
-  }, [portal]);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -96,7 +85,6 @@ export function AuthPage({ portal, defaultMode = 'login' }: AuthPageProps) {
           confirm_password: confirmPassword,
           role: portal,
           organization_name: portal === 'admin' ? orgName : undefined,
-          invite_code: portal === 'admin' ? inviteCode : undefined,
           biometric_consent: consent,
         });
         showToast('Account created successfully!', 'success');
@@ -213,46 +201,21 @@ export function AuthPage({ portal, defaultMode = 'login' }: AuthPageProps) {
                 </div>
 
                 {isAdmin && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
-                        Organization / College Name
-                      </label>
-                      <div className="relative">
-                        <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={orgName}
-                          onChange={(e) => setOrgName(e.target.value)}
-                          placeholder="e.g., MLR Institute of Technology"
-                          className="input-field pl-10"
-                        />
-                      </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
+                      Organization / College Name
+                    </label>
+                    <div className="relative">
+                      <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={orgName}
+                        onChange={(e) => setOrgName(e.target.value)}
+                        placeholder="e.g., MLR Institute of Technology"
+                        className="input-field pl-10"
+                      />
                     </div>
-
-                    {inviteRequired ? (
-                      <div>
-                        <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
-                          Organizer Invite Code
-                        </label>
-                        <div className="relative">
-                          <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            required
-                            value={inviteCode}
-                            onChange={(e) => setInviteCode(e.target.value)}
-                            placeholder="Required for additional admins"
-                            className="input-field pl-10"
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
-                        Initial setup mode: the first organizer account does not require an invite code.
-                      </p>
-                    )}
-                  </>
+                  </div>
                 )}
 
                 {!isAdmin && (

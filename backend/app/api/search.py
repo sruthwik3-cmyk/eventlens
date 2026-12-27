@@ -13,6 +13,7 @@ from app.core.security import (
     get_optional_user,
     get_current_user,
     verify_password,
+    verify_event_access_jwt,
     build_signed_photo_url,
     check_rate_limit,
 )
@@ -102,6 +103,7 @@ async def perform_face_search(
     knn_k: int = Form(default=20),
     threshold: float = Form(default=0.38),
     passcode: str | None = Form(default=None),
+    event_access_token: str | None = Form(default=None),
     attendee_email: str | None = Form(default=None),
     user: Profile | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
@@ -131,9 +133,11 @@ async def perform_face_search(
     )
 
     is_admin = bool(user and user.role == "admin")
-    if event.access_passcode_hash and not is_admin:
-        if not passcode or not verify_password(passcode, event.access_passcode_hash):
-            raise HTTPException(status_code=403, detail="Valid event access password is required to search this event.")
+    if event.access_type == "private" and event.access_passcode_hash and not is_admin:
+        token_ok = verify_event_access_jwt(event_access_token, event.id)
+        pass_ok = bool(passcode and verify_password(passcode, event.access_passcode_hash))
+        if not token_ok and not pass_ok:
+            raise HTTPException(status_code=403, detail="Valid event passcode is required to search this private event.")
 
     if event.allowed_email_domain and not is_admin:
         req_domain = event.allowed_email_domain.strip().lower().lstrip("@")

@@ -67,6 +67,9 @@ export function EventAccessPage() {
   const [dragging, setDragging] = useState(false);
   const [consent, setConsent] = useState(false);
   const [passcode, setPasscode] = useState('');
+  const [eventAccessToken, setEventAccessToken] = useState<string | null>(null);
+  const [verifyingPasscode, setVerifyingPasscode] = useState(false);
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const [attendeeEmail, setAttendeeEmail] = useState('');
   const [threshold, setThreshold] = useState(0.38);
   const [knnK, setKnnK] = useState(25);
@@ -91,9 +94,30 @@ export function EventAccessPage() {
       .then((res) => {
         setEvent(res.data);
         setLoadError(null);
+        const saved = sessionStorage.getItem(`eventlens_access_${res.data.event_id}`);
+        if (saved) setEventAccessToken(saved);
       })
       .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
+  };
+
+  const handleVerifyPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !event) return;
+    setVerifyingPasscode(true);
+    setPasscodeError(null);
+    try {
+      const { data } = await api.post(`/e/${token}/verify-passcode`, { passcode });
+      if (data.event_access_token) {
+        setEventAccessToken(data.event_access_token);
+        sessionStorage.setItem(`eventlens_access_${event.event_id}`, data.event_access_token);
+      }
+      showToast('Passcode verified! You can now search for your photos.', 'success');
+    } catch (err: any) {
+      setPasscodeError(err.message || 'Incorrect event passcode.');
+    } finally {
+      setVerifyingPasscode(false);
+    }
   };
 
   useEffect(() => {
@@ -180,6 +204,7 @@ export function EventAccessPage() {
       fd.append('knn_k', String(knnK));
       fd.append('threshold', String(threshold));
       if (passcode) fd.append('passcode', passcode);
+      if (eventAccessToken) fd.append('event_access_token', eventAccessToken);
       if (attendeeEmail) fd.append('attendee_email', attendeeEmail);
 
       const { data } = await api.post<FaceSearchResponse>('/face-search', fd);
@@ -354,6 +379,48 @@ export function EventAccessPage() {
               </div>
             </motion.section>
 
+            {/* Private Event Passcode Gate */}
+            {event.requires_passcode && !eventAccessToken ? (
+              <motion.section
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="rounded-3xl bg-white/80 dark:bg-zinc-900/75 backdrop-blur-xl border border-amber-500/30 p-7 sm:p-10 text-center space-y-5 max-w-lg mx-auto shadow-2xl"
+              >
+                <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-8 h-8" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-white">
+                    This is a Private Event
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-zinc-400">
+                    Enter the event passcode provided by the organizer to access photo search for <strong>{event.name}</strong>.
+                  </p>
+                </div>
+                <form onSubmit={handleVerifyPasscode} className="space-y-3 text-left">
+                  <input
+                    type="password"
+                    required
+                    value={passcode}
+                    onChange={(e) => setPasscode(e.target.value)}
+                    placeholder="Enter event passcode"
+                    className="input-field text-center text-base tracking-widest"
+                  />
+                  {passcodeError && (
+                    <p className="text-xs text-rose-500 text-center font-medium">{passcodeError}</p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={verifyingPasscode || !passcode.trim()}
+                    className="btn-primary w-full py-3 text-sm"
+                  >
+                    <Lock className="w-4 h-4" />
+                    {verifyingPasscode ? 'Verifying...' : 'Unlock Event Gallery'}
+                  </button>
+                </form>
+              </motion.section>
+            ) : (
+            <>
             {/* Selfie Upload & Search Panel */}
             <motion.section
               initial={{ opacity: 0, y: 24 }}
@@ -710,6 +777,8 @@ export function EventAccessPage() {
                 </motion.section>
               )}
             </AnimatePresence>
+            </>
+            )}
           </>
         )}
       </main>

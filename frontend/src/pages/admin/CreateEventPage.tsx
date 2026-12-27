@@ -196,21 +196,48 @@ export function CreateEventPage() {
           </div>
 
           {/* Access type */}
-          <div>
-            <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Access Type</label>
-            <select value={accessType} onChange={(e) => setAccessType(e.target.value as any)} className="input-field">
-              <option value="public">Public QR Access</option>
-              <option value="private">Private (Passcode Protected)</option>
-            </select>
+          <div className="sm:col-span-2 space-y-3">
+            <label className="block text-xs font-semibold text-zinc-400">Access Type</label>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => { setAccessType('public'); setPasscode(''); }}
+                className="text-left p-4 rounded-xl transition-all border"
+                style={{
+                  background: accessType === 'public' ? 'rgba(99,102,241,0.12)' : 'rgba(255,255,255,0.02)',
+                  borderColor: accessType === 'public' ? 'rgba(99,102,241,0.55)' : 'rgba(255,255,255,0.08)',
+                }}>
+                <p className="text-sm font-bold text-white">Public QR Access</p>
+                <p className="text-xs text-zinc-400 mt-1">Anyone with the event QR code or link can directly search for their photos. No passcode required.</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccessType('private')}
+                className="text-left p-4 rounded-xl transition-all border"
+                style={{
+                  background: accessType === 'private' ? 'rgba(99,102,241,0.12)' : 'rgba(255,255,255,0.02)',
+                  borderColor: accessType === 'private' ? 'rgba(99,102,241,0.55)' : 'rgba(255,255,255,0.08)',
+                }}>
+                <p className="text-sm font-bold text-white">Private (Passcode Protected)</p>
+                <p className="text-xs text-zinc-400 mt-1">Visitors must enter your event passcode before searching or downloading photos.</p>
+              </button>
+            </div>
           </div>
 
           {/* Passcode */}
           {accessType === 'private' && (
-            <div>
-              <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Event Passcode</label>
-              <input type="password" required value={passcode} onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Attendees must enter this"
-                className="input-field" />
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Event Passcode * (min 4 characters)</label>
+              <input
+                type="password"
+                required
+                minLength={4}
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                placeholder="e.g., MLRIT2027 (stored securely hashed)"
+                className="input-field"
+              />
+              <p className="text-[11px] text-zinc-500 mt-1">Hashed securely on the backend and never placed inside the QR code or URL.</p>
             </div>
           )}
 

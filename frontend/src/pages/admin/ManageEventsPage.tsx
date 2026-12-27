@@ -19,6 +19,7 @@ export function ManageEventsPage() {
     event_date: '',
     visibility: 'published' as 'published' | 'draft' | 'archived',
     access_type: 'public' as 'public' | 'private',
+    passcode: '',
     expires_at: '',
     allowed_email_domain: '',
     max_searches_per_ip: 40,
@@ -53,6 +54,7 @@ export function ManageEventsPage() {
       event_date: ev.event_date || '',
       visibility: ev.visibility,
       access_type: ev.access_type,
+      passcode: '',
       expires_at: ev.expires_at ? new Date(ev.expires_at).toISOString().slice(0, 16) : '',
       allowed_email_domain: ev.allowed_email_domain || '',
       max_searches_per_ip: ev.max_searches_per_ip || 40,
@@ -68,6 +70,7 @@ export function ManageEventsPage() {
     try {
       await api.put(`/events/${editing.id}`, {
         ...editForm,
+        passcode: editForm.access_type === 'private' && editForm.passcode.trim() ? editForm.passcode.trim() : undefined,
         event_date: editForm.event_date || null,
         expires_at: editForm.expires_at ? new Date(editForm.expires_at).toISOString() : null,
         allowed_email_domain: editForm.allowed_email_domain.trim() || null,
@@ -148,11 +151,16 @@ export function ManageEventsPage() {
                       <span className="font-semibold">{ev.photo_count}</span> photos ·{' '}
                       <span className="font-semibold">{ev.face_count}</span> faces
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-3.5 space-x-1.5 whitespace-nowrap">
                       <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
                         ev.is_active ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-slate-200 dark:bg-zinc-800 text-slate-500'
                       }`}>
                         {ev.is_active ? 'Active' : 'Inactive'}
+                      </span>
+                      <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+                        ev.access_type === 'private' ? 'bg-amber-500/10 text-amber-500' : 'bg-indigo-500/10 text-indigo-400'
+                      }`}>
+                        {ev.access_type === 'private' ? 'Private' : 'Public'}
                       </span>
                     </td>
                     <td className="px-5 py-3.5">
@@ -227,6 +235,29 @@ export function ManageEventsPage() {
                   <option value="archived">Archived</option>
                 </select>
               </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">Access Type</label>
+                <select value={editForm.access_type} onChange={(e) => setEditForm({ ...editForm, access_type: e.target.value as any })} className="input-field">
+                  <option value="public">Public (Open QR)</option>
+                  <option value="private">Private (Passcode)</option>
+                </select>
+              </div>
+              {editForm.access_type === 'private' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">
+                    {editing?.has_passcode ? 'Reset Passcode (optional)' : 'Set Passcode *'}
+                  </label>
+                  <input
+                    type="password"
+                    minLength={4}
+                    required={!editing?.has_passcode}
+                    value={editForm.passcode}
+                    onChange={(e) => setEditForm({ ...editForm, passcode: e.target.value })}
+                    placeholder={editing?.has_passcode ? 'Leave blank to keep current' : 'Min 4 characters'}
+                    className="input-field"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Advanced controls */}
