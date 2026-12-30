@@ -325,22 +325,80 @@ export function DMMLAnalyticsPage() {
         </div>
 
         {benchmark?.status === 'completed' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-1">
-              <p className="text-xs text-slate-500">Brute-force Cosine</p>
-              <p className="text-xl font-display font-bold">{benchmark.brute_force.latency_ms} ms</p>
-              <p className="text-xs text-slate-500">Peak memory: {benchmark.brute_force.peak_memory_kb} KB</p>
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-1">
+                <p className="text-xs text-slate-500">Brute-force Cosine</p>
+                <p className="text-xl font-display font-bold">{benchmark.brute_force.latency_ms} ms</p>
+                <p className="text-xs text-slate-500">Peak memory: {benchmark.brute_force.peak_memory_kb} KB</p>
+              </div>
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-1">
+                <p className="text-xs text-slate-500">Scikit-learn KNN</p>
+                <p className="text-xl font-display font-bold">{benchmark.knn.latency_ms} ms</p>
+                <p className="text-xs text-slate-500">Peak memory: {benchmark.knn.peak_memory_kb} KB</p>
+              </div>
+              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">Search-Performance Agreement</p>
+                <p className="text-xl font-display font-bold">{benchmark.top_k_agreement_pct}%</p>
+                <p className="text-xs text-slate-500">
+                  Top-K neighbor overlap ({benchmark.candidate_count} candidates, K={benchmark.k}) — not identity accuracy
+                </p>
+              </div>
             </div>
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-1">
-              <p className="text-xs text-slate-500">Scikit-learn KNN</p>
-              <p className="text-xl font-display font-bold">{benchmark.knn.latency_ms} ms</p>
-              <p className="text-xs text-slate-500">Peak memory: {benchmark.knn.peak_memory_kb} KB</p>
+
+            <div className="grid lg:grid-cols-2 gap-6">
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-500">Query Latency Comparison (ms — lower is faster)</p>
+                <div className="h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={[
+                        { method: 'Brute Force', latency_ms: benchmark.brute_force.latency_ms },
+                        { method: 'Scikit-learn KNN', latency_ms: benchmark.knn.latency_ms },
+                      ]}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.25} />
+                      <XAxis dataKey="method" fontSize={12} />
+                      <YAxis fontSize={12} />
+                      <Tooltip />
+                      <Bar dataKey="latency_ms" name="Latency (ms)" radius={[6, 6, 0, 0]}>
+                        <Cell fill="#6366f1" />
+                        <Cell fill="#06b6d4" />
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-500">Peak Memory Comparison (KB — lower is lighter)</p>
+                <div className="h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={[
+                        { method: 'Brute Force', memory_kb: benchmark.brute_force.peak_memory_kb },
+                        { method: 'Scikit-learn KNN', memory_kb: benchmark.knn.peak_memory_kb },
+                      ]}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.25} />
+                      <XAxis dataKey="method" fontSize={12} />
+                      <YAxis fontSize={12} />
+                      <Tooltip />
+                      <Bar dataKey="memory_kb" name="Peak Memory (KB)" radius={[6, 6, 0, 0]}>
+                        <Cell fill="#f59e0b" />
+                        <Cell fill="#10b981" />
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
             </div>
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
-              <p className="text-xs text-emerald-600 dark:text-emerald-400">Top-K Agreement</p>
-              <p className="text-xl font-display font-bold">{benchmark.top_k_agreement_pct}%</p>
-              <p className="text-xs text-slate-500">{benchmark.candidate_count} candidates · K={benchmark.k}</p>
-            </div>
+
+            <p className="text-[11px] text-slate-500 border-t border-slate-200 dark:border-zinc-800 pt-3">
+              <strong>Note:</strong> This benchmark measures computational <em>search-performance agreement</em> between
+              exact NumPy brute-force dot-product and scikit-learn KNN. For actual <em>face-recognition accuracy</em>
+              (Precision, Recall, F1, FMR, FNMR), run Model Evaluation above on labeled ground-truth faces.
+            </p>
           </div>
         ) : (
           <p className="text-sm text-slate-500 py-4 text-center">

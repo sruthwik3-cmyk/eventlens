@@ -40,6 +40,7 @@ class Profile(Base):
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="customer", index=True)
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     biometric_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     biometric_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -73,6 +74,7 @@ class Event(Base):
     allowed_email_domain: Mapped[str | None] = mapped_column(String(128), nullable=True)
     max_searches_per_ip: Mapped[int] = mapped_column(Integer, default=40)
     retention_days: Mapped[int] = mapped_column(Integer, default=30)
+    biometric_retention_days: Mapped[int] = mapped_column(Integer, default=30)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -325,4 +327,21 @@ class MatchFeedback(Base):
     event_id: Mapped[str] = mapped_column(String(36), ForeignKey("events.id", ondelete="CASCADE"), nullable=False, index=True)
     photograph_id: Mapped[str] = mapped_column(String(36), ForeignKey("photographs.id", ondelete="CASCADE"), nullable=False)
     reason: Mapped[str] = mapped_column(String(255), default="Not me in this photo")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InviteCode(Base):
+    """Administrator-issued invitation codes for organizer onboarding (hashed at rest)."""
+    __tablename__ = "invite_codes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    code_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    role: Mapped[str] = mapped_column(String(32), default="admin")
+    max_uses: Mapped[int] = mapped_column(Integer, default=1)
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

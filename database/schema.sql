@@ -22,9 +22,10 @@ CREATE TABLE IF NOT EXISTS profiles (
     full_name VARCHAR(255) NOT NULL,
     email VARCHAR(255) UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
-    role VARCHAR(32) NOT NULL CHECK (role IN ('admin', 'customer')),
+    role VARCHAR(32) NOT NULL CHECK (role IN ('admin', 'organizer', 'superadmin', 'customer')),
     avatar_url TEXT,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE,
     email_verified BOOLEAN NOT NULL DEFAULT FALSE,
     biometric_consent BOOLEAN NOT NULL DEFAULT FALSE,
     biometric_consent_at TIMESTAMPTZ,
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS events (
     allowed_email_domain VARCHAR(128),
     max_searches_per_ip INTEGER NOT NULL DEFAULT 40,
     retention_days INTEGER NOT NULL DEFAULT 30,
+    biometric_retention_days INTEGER NOT NULL DEFAULT 30,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -303,3 +305,149 @@ CREATE TABLE IF NOT EXISTS match_feedback (
 
 CREATE INDEX IF NOT EXISTS idx_match_feedback_search ON match_feedback(search_id);
 CREATE INDEX IF NOT EXISTS idx_match_feedback_event ON match_feedback(event_id);
+
+-- 18. Invitation Codes (admin-issued organizer onboarding codes; hashed at rest)
+CREATE TABLE IF NOT EXISTS invite_codes (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    code_hash VARCHAR(64) UNIQUE NOT NULL,
+    code_prefix VARCHAR(16) NOT NULL,
+    label VARCHAR(255),
+    role VARCHAR(32) NOT NULL DEFAULT 'admin',
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TIMESTAMPTZ,
+    is_revoked BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_invite_codes_hash ON invite_codes(code_hash);
+
+-- ============================================================
+-- ROW LEVEL SECURITY (RLS) POLICIES — STRICT ORGANIZER ISOLATION
+-- Backend uses service_role key (bypasses RLS safely after API ownership checks).
+-- Direct anon/authenticated PostgREST access is locked down strictly to owner rows.
+-- ============================================================
+
+ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_access_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE photographs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE detected_faces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE facial_embeddings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE face_searches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE face_search_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE processing_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE google_drive_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE google_drive_imports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE model_evaluations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE match_feedback ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invite_codes ENABLE ROW LEVEL SECURITY;
+
+-- Profiles: user can only see/update their own profile
+DROP POLICY IF EXISTS profiles_self_select ON profiles;
+CREATE POLICY profiles_self_select ON profiles FOR SELECT USING (auth.uid() = id);
+DROP POLICY IF EXISTS profiles_self_update ON profiles;
+CREATE POLICY profiles_self_update ON profiles FOR UPDATE USING (auth.uid() = id);
+
+-- Events: strict organizer ownership isolation
+DROP POLICY IF EXISTS events_owner_all ON events;
+CREATE POLICY events_owner_all ON events
+    FOR ALL USING (auth.uid() = created_by)
+    WITH CHECK (auth.uid() = created_by);
+
+-- Event access tokens: owner only
+DROP POLICY IF EXISTS event_tokens_owner_all ON event_access_tokens;
+CREATE POLICY event_tokens_owner_all ON event_access_tokens
+    FOR ALL USING (EXISTS (SELECT 1 FROM events e WHERE e.id = event_access_tokens.event_id AND e.created_by = auth.uid()));
+
+-- Photographs: owner only
+DROP POLICY IF EXISTS photos_owner_all ON photographs;
+CREATE POLICY photos_owner_all ON photographs
+    FOR ALL USING (EXISTS (SELECT 1 FROM events e WHERE e.id = photographs.event_id AND e.created_by = auth.uid()));
+
+-- Detected faces: owner only
+DROP POLICY IF EXISTS detected_faces_owner_all ON detected_faces;
+CREATE POLICY detected_faces_owner_all ON detected_faces
+    FOR ALL USING (EXISTS (SELECT 1 FROM events e WHERE e.id = detected_faces.event_id AND e.created_by = auth.uid()));
+
+-- Facial embeddings: STRICT owner only (never exposed to anon/public!)
+DROP POLICY IF EXISTS embeddings_owner_all ON facial_embeddings;
+CREATE POLICY embeddings_owner_all ON facial_embeddings
+    FOR ALL USING (EXISTS (SELECT 1 FROM events e WHERE e.id = facial_embeddings.event_id AND e.created_by = auth.uid()));
+
+-- Processing jobs: owner only
+DROP POLICY IF EXISTS processing_jobs_owner_all ON processing_jobs;
+CREATE POLICY processing_jobs_owner_all ON processing_jobs
+    FOR ALL USING (
+        created_by = auth.uid()
+        OR EXISTS (SELECT 1 FROM events e WHERE e.id = processing_jobs.event_id AND e.created_by = auth.uid())
+    );
+
+-- Google Drive connections: owner profile only
+DROP POLICY IF EXISTS drive_conn_owner_all ON google_drive_connections;
+CREATE POLICY drive_conn_owner_all ON google_drive_connections
+    FOR ALL USING (profile_id = auth.uid())
+    WITH CHECK (profile_id = auth.uid());
+
+-- Google Drive imports: owner only
+DROP POLICY IF EXISTS drive_imports_owner_all ON google_drive_imports;
+CREATE POLICY drive_imports_owner_all ON google_drive_imports
+    FOR ALL USING (EXISTS (SELECT 1 FROM events e WHERE e.id = google_drive_imports.event_id AND e.created_by = auth.uid()));
+
+-- Face searches & results: owner of event OR the attendee who performed it
+DROP POLICY IF EXISTS face_searches_owner_select ON face_searches;
+CREATE POLICY face_searches_owner_select ON face_searches
+    FOR SELECT USING (
+        customer_id = auth.uid()
+        OR EXISTS (SELECT 1 FROM events e WHERE e.id = face_searches.event_id AND e.created_by = auth.uid())
+    );
+
+DROP POLICY IF EXISTS face_search_results_owner_select ON face_search_results;
+CREATE POLICY face_search_results_owner_select ON face_search_results
+    FOR SELECT USING (
+        EXISTS (
+            SELECT 1 FROM face_searches s
+            JOIN events e ON e.id = s.event_id
+            WHERE s.id = face_search_results.search_id
+              AND (s.customer_id = auth.uid() OR e.created_by = auth.uid())
+        )
+    );
+
+-- Model evaluations: owner only
+DROP POLICY IF EXISTS model_evals_owner_all ON model_evaluations;
+CREATE POLICY model_evals_owner_all ON model_evaluations
+    FOR ALL USING (
+        created_by = auth.uid()
+        OR EXISTS (SELECT 1 FROM events e WHERE e.id = model_evaluations.event_id AND e.created_by = auth.uid())
+    );
+
+-- Notifications: recipient only
+DROP POLICY IF EXISTS notifications_owner_all ON notifications;
+CREATE POLICY notifications_owner_all ON notifications
+    FOR ALL USING (profile_id = auth.uid());
+
+-- Audit logs: actor or event owner (platform admins query via service_role backend)
+DROP POLICY IF EXISTS audit_logs_owner_select ON audit_logs;
+CREATE POLICY audit_logs_owner_select ON audit_logs
+    FOR SELECT USING (
+        actor_id = auth.uid()
+        OR EXISTS (SELECT 1 FROM events e WHERE e.id = audit_logs.event_id AND e.created_by = auth.uid())
+    );
+
+-- Match feedback: event owner only
+DROP POLICY IF EXISTS match_feedback_owner_select ON match_feedback;
+CREATE POLICY match_feedback_owner_select ON match_feedback
+    FOR SELECT USING (EXISTS (SELECT 1 FROM events e WHERE e.id = match_feedback.event_id AND e.created_by = auth.uid()));
+
+-- Invite codes: strictly blocked for non-service-role clients
+DROP POLICY IF EXISTS invite_codes_deny_all ON invite_codes;
+CREATE POLICY invite_codes_deny_all ON invite_codes FOR ALL USING (FALSE);
+
+-- Supabase Private Storage Bucket Policy (run in SQL editor if using Supabase Storage)
+-- Ensure bucket 'eventlens-photos' has public = false:
+-- UPDATE storage.buckets SET public = false WHERE id = 'eventlens-photos';

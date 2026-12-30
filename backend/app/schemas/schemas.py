@@ -9,7 +9,7 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
     confirm_password: Optional[str] = None
-    role: str = Field(default="customer", pattern="^(admin|customer)$")
+    role: str = Field(default="customer", pattern="^(admin|organizer|customer)$")
     organization_name: Optional[str] = None
     invite_code: Optional[str] = None
     biometric_consent: bool = False
@@ -29,6 +29,7 @@ class ProfileResponse(BaseModel):
     organization_name: Optional[str] = None
     avatar_url: Optional[str] = None
     is_active: bool
+    is_platform_admin: bool = False
     biometric_consent: bool
     created_at: datetime
 
@@ -44,6 +45,26 @@ class AuthResponse(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     full_name: Optional[str] = Field(None, min_length=2, max_length=255)
     biometric_consent: Optional[bool] = None
+
+
+class InviteCodeCreateRequest(BaseModel):
+    label: Optional[str] = Field(None, max_length=255)
+    role: str = Field(default="admin", pattern="^(admin|organizer)$")
+    max_uses: int = Field(default=1, ge=1, le=500)
+    expires_at: Optional[datetime] = None
+
+
+class InviteCodeResponse(BaseModel):
+    id: str
+    code_prefix: str
+    label: Optional[str] = None
+    role: str
+    max_uses: int
+    used_count: int
+    expires_at: Optional[datetime] = None
+    is_revoked: bool
+    created_at: datetime
+    plaintext_code: Optional[str] = None  # Returned ONLY at creation time
 
 
 # ---------- Events ----------
@@ -63,6 +84,7 @@ class EventCreateRequest(BaseModel):
     allowed_email_domain: Optional[str] = None
     max_searches_per_ip: int = Field(default=40, ge=1, le=500)
     retention_days: int = Field(default=30, ge=1, le=3650)
+    biometric_retention_days: int = Field(default=30, ge=1, le=3650)
 
 
 class EventUpdateRequest(BaseModel):
@@ -82,6 +104,7 @@ class EventUpdateRequest(BaseModel):
     allowed_email_domain: Optional[str] = None
     max_searches_per_ip: Optional[int] = Field(None, ge=1, le=500)
     retention_days: Optional[int] = Field(None, ge=1, le=3650)
+    biometric_retention_days: Optional[int] = Field(None, ge=1, le=3650)
 
 
 class EventResponse(BaseModel):
@@ -104,6 +127,7 @@ class EventResponse(BaseModel):
     allowed_email_domain: Optional[str] = None
     max_searches_per_ip: int = 40
     retention_days: int = 30
+    biometric_retention_days: int = 30
     photo_count: int = 0
     processed_count: int = 0
     face_count: int = 0

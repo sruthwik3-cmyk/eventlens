@@ -102,7 +102,7 @@ export function QRManagementPage() {
           <div className="lg:col-span-5 card-surface p-8 flex flex-col items-center gap-4 text-center">
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
               <img
-                src={`${assetUrl(qr.qr_image_url)}&t=${encodeURIComponent(qr.token)}`}
+                src={assetUrl(qr.qr_image_url)}
                 alt="Event QR Code"
                 className="w-60 h-60 object-contain"
               />
@@ -145,14 +145,14 @@ export function QRManagementPage() {
 
             <div className="flex flex-wrap gap-3 pt-2">
               <a
-                href={assetUrl(`/api/events/${qr.event_id}/qr/download?format=png`)}
+                href={assetUrl(qr.qr_image_url)}
                 download={`${qr.event_code}-qr.png`}
                 className="btn-primary text-sm"
               >
                 <Download className="w-4 h-4" /> Download PNG
               </a>
               <a
-                href={assetUrl(`/api/events/${qr.event_id}/qr/download?format=pdf`)}
+                href={assetUrl(qr.qr_image_url.replace('format=png', 'format=pdf'))}
                 download={`${qr.event_code}-qr.pdf`}
                 className="btn-secondary text-sm"
               >

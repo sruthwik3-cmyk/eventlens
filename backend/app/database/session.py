@@ -70,15 +70,17 @@ def _apply_sqlite_migrations():
     if not settings.DATABASE_URL.startswith("sqlite"):
         return
     migrations = [
-        ("events",      "expires_at",             "DATETIME"),
-        ("events",      "allow_downloads",         "BOOLEAN DEFAULT 1"),
-        ("events",      "allowed_email_domain",    "VARCHAR(128)"),
-        ("events",      "max_searches_per_ip",     "INTEGER DEFAULT 40"),
-        ("events",      "retention_days",          "INTEGER DEFAULT 30"),
-        ("photographs", "perceptual_hash",         "VARCHAR(32)"),
-        ("photographs", "is_near_duplicate",       "BOOLEAN DEFAULT 0"),
-        ("photographs", "duplicate_of_photo_id",   "VARCHAR(36)"),
-        ("photographs", "quality_warnings",        "JSON"),
+        ("events",      "expires_at",               "DATETIME"),
+        ("events",      "allow_downloads",          "BOOLEAN DEFAULT 1"),
+        ("events",      "allowed_email_domain",     "VARCHAR(128)"),
+        ("events",      "max_searches_per_ip",      "INTEGER DEFAULT 40"),
+        ("events",      "retention_days",           "INTEGER DEFAULT 30"),
+        ("events",      "biometric_retention_days", "INTEGER DEFAULT 30"),
+        ("profiles",    "is_platform_admin",        "BOOLEAN DEFAULT 0"),
+        ("photographs", "perceptual_hash",          "VARCHAR(32)"),
+        ("photographs", "is_near_duplicate",        "BOOLEAN DEFAULT 0"),
+        ("photographs", "duplicate_of_photo_id",    "VARCHAR(36)"),
+        ("photographs", "quality_warnings",         "JSON"),
     ]
     with engine.begin() as conn:
         for table, col, col_type in migrations:
@@ -100,6 +102,8 @@ def _apply_postgres_indexes():
             settings.DATABASE_URL.startswith("postgres")):
         return
     indexes = [
+        "ALTER TABLE events ADD COLUMN IF NOT EXISTS biometric_retention_days INTEGER NOT NULL DEFAULT 30",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE",
         "CREATE INDEX IF NOT EXISTS idx_facial_embeddings_event ON facial_embeddings(event_id)",
         "CREATE INDEX IF NOT EXISTS idx_photographs_event_status ON photographs(event_id, processing_status)",
         "CREATE INDEX IF NOT EXISTS idx_detected_faces_event ON detected_faces(event_id)",
@@ -108,6 +112,7 @@ def _apply_postgres_indexes():
         "CREATE INDEX IF NOT EXISTS idx_profiles_email ON profiles(email)",
         "CREATE INDEX IF NOT EXISTS idx_event_tokens_token ON event_access_tokens(token)",
         "CREATE INDEX IF NOT EXISTS idx_events_code ON events(event_code)",
+        "CREATE INDEX IF NOT EXISTS idx_events_created_by ON events(created_by)",
     ]
     try:
         with engine.begin() as conn:

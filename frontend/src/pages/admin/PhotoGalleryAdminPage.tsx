@@ -33,6 +33,8 @@ export function PhotoGalleryAdminPage() {
   const [uploading, setUploading]     = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [processMsg, setProcessMsg]   = useState<string | null>(null);
+  const [processProgress, setProcessProgress] = useState<{ processed: number; total: number } | null>(null);
+  const [retryingId, setRetryingId]   = useState<string | null>(null);
   const [dragActive, setDragActive]   = useState(false);
   const [inspectPhoto, setInspectPhoto] = useState<PhotographItem | null>(null);
   const [faces, setFaces]             = useState<FaceItem[]>([]);
@@ -89,11 +91,13 @@ export function PhotoGalleryAdminPage() {
         try {
           const msg = JSON.parse(evt.data);
           if (msg.type === 'processing_progress') {
-            setProcessMsg(`🔍 Processing ${msg.processed}/${msg.total} photos · ${msg.faces_found ?? 0} faces found`);
+            setProcessMsg(`Processing ${msg.processed}/${msg.total} photos · ${msg.faces_found ?? 0} faces found`);
+            setProcessProgress({ processed: msg.processed, total: msg.total });
             loadPhotos(selectedEvent, true);
           } else if (msg.type === 'processing_complete') {
-            setProcessMsg(`✅ ${msg.message}`);
-            showToast(msg.message, 'success');
+            setProcessMsg(msg.message);
+            setProcessProgress(null);
+            showToast(msg.message, msg.status === 'failed' ? 'error' : 'success');
             loadPhotos(selectedEvent, true);
             setTimeout(() => setProcessMsg(null), 5000);
           }
@@ -140,6 +144,24 @@ export function PhotoGalleryAdminPage() {
       showToast('Photo deleted.', 'success');
     } catch (err: any) {
       showToast(err.message, 'error');
+    }
+  };
+
+  /* Retry single photo */
+  const retrySinglePhoto = async (photo: PhotographItem) => {
+    setRetryingId(photo.id);
+    try {
+      const { data } = await api.post(`/photos/${photo.id}/process`);
+      if (data.status === 'failed') {
+        showToast(`Retry failed: ${data.error || 'Unknown error'}`, 'error');
+      } else {
+        showToast(`Processed "${photo.original_filename}" — ${data.face_count} face(s) detected.`, 'success');
+      }
+      loadPhotos(selectedEvent, true);
+    } catch (err: any) {
+      showToast(err.message || 'Retry failed.', 'error');
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -347,10 +369,20 @@ export function PhotoGalleryAdminPage() {
 
       {/* ── Processing progress ── */}
       {processMsg && (
-        <div className="rounded-xl px-4 py-3 text-sm font-medium flex items-center gap-2"
+        <div className="rounded-xl px-4 py-3 text-sm font-medium space-y-2"
           style={{ background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.25)', color: '#a5b4fc' }}>
-          <ScanFace className="w-4 h-4 shrink-0" />
-          {processMsg}
+          <div className="flex items-center gap-2">
+            <ScanFace className="w-4 h-4 shrink-0" />
+            <span>{processMsg}</span>
+          </div>
+          {processProgress && processProgress.total > 0 && (
+            <div className="h-1.5 w-full rounded-full overflow-hidden bg-black/30">
+              <div
+                className="h-full rounded-full bg-indigo-400 transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.round((processProgress.processed / processProgress.total) * 100))}%` }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -409,6 +441,23 @@ export function PhotoGalleryAdminPage() {
                     <span>{p.face_count} face{p.face_count !== 1 ? 's' : ''} detected</span>
                     <span>{p.processing_time_ms ? `${p.processing_time_ms.toFixed(0)}ms` : p.source}</span>
                   </div>
+                  {p.processing_status === 'failed' && (
+                    <div className="space-y-1.5 pt-1">
+                      {p.processing_error && (
+                        <p className="text-[10px] text-rose-400 line-clamp-2" title={p.processing_error}>
+                          {p.processing_error}
+                        </p>
+                      )}
+                      <button
+                        onClick={() => retrySinglePhoto(p)}
+                        disabled={retryingId === p.id}
+                        className="w-full inline-flex items-center justify-center gap-1 py-1 px-2 rounded-lg text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 transition-colors"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${retryingId === p.id ? 'animate-spin' : ''}`} />
+                        {retryingId === p.id ? 'Retrying...' : 'Retry Processing'}
+                      </button>
+                    </div>
+                  )}
                   {/* Quality warnings */}
                   <div className="flex flex-wrap gap-1">
                     {p.is_near_duplicate && (

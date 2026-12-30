@@ -4,7 +4,7 @@ import zipfile
 from pathlib import Path
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -20,12 +20,14 @@ from app.models.entities import Event, Photograph, DetectedFace, ProcessingJob, 
 from app.schemas.schemas import PhotographResponse, FaceResponse, GenericMessage
 from app.services.storage_service import (
     save_event_photo,
+    validate_image_bytes,
     compute_sha256,
     hamming_distance,
     ALLOWED_EXTENSIONS,
 )
 from app.services.supabase_service import (
     upload_photo_to_supabase,
+    download_photo_bytes_from_supabase,
     get_signed_photo_url,
     delete_photo_from_supabase,
 )
@@ -86,15 +88,11 @@ async def upload_photos(
             skipped_duplicates.append(fname)
             return None
 
+        # Strictly validate format, magic content, size, and dimensions before storing anywhere
+        _, _, _, mime = validate_image_bytes(raw_bytes, fname)
+
         # Use Supabase Storage when configured, else local filesystem
         if settings.supabase_configured:
-            from PIL import Image as _PIL
-            import io as _io
-            try:
-                with _PIL.open(_io.BytesIO(raw_bytes)) as _img:
-                    mime = "image/jpeg" if fname.lower().endswith(('.jpg','.jpeg')) else "image/png"
-            except Exception:
-                mime = "image/jpeg"
             meta = upload_photo_to_supabase(event_id, raw_bytes, fname, mime)
         else:
             meta = save_event_photo(event_id, raw_bytes, fname)
@@ -224,13 +222,14 @@ def serve_photo_file(
     user: Profile | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
-    is_admin = bool(user and user.role == "admin")
-    if not is_admin and not verify_photo_token(photo_id, sig, exp):
-        raise HTTPException(status_code=403, detail="Signed link invalid or expired. Please re-run your photo search.")
-
     photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photograph not found.")
+
+    event = db.query(Event).filter(Event.id == photo.event_id).first()
+    is_owner = bool(user and event and event.created_by == user.id)
+    if not is_owner and not verify_photo_token(photo_id, sig, exp):
+        raise HTTPException(status_code=403, detail="Signed link invalid or expired. Please re-run your photo search.")
 
     path_str = photo.thumbnail_path if (thumb and photo.thumbnail_path) else photo.storage_path
 
@@ -256,18 +255,29 @@ def download_photo(
     user: Profile | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
-    is_admin = bool(user and user.role == "admin")
-    if not is_admin and not verify_photo_token(photo_id, sig, exp):
-        raise HTTPException(status_code=403, detail="Download link invalid or expired.")
-
     photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photograph not found.")
 
-    if not is_admin:
-        event = db.query(Event).filter(Event.id == photo.event_id).first()
-        if event and event.allow_downloads is False:
-            raise HTTPException(status_code=403, detail="Downloads are disabled by the organizer for this event.")
+    event = db.query(Event).filter(Event.id == photo.event_id).first()
+    is_owner = bool(user and event and event.created_by == user.id)
+    if not is_owner and not verify_photo_token(photo_id, sig, exp):
+        raise HTTPException(status_code=403, detail="Download link invalid or expired.")
+
+    if not is_owner and event and event.allow_downloads is False:
+        raise HTTPException(status_code=403, detail="Downloads are disabled by the organizer for this event.")
+
+    # Support private Supabase Storage downloads with original filename
+    if photo.storage_path and (photo.storage_path.startswith("events/") or photo.storage_path.startswith("thumbnails/")):
+        raw = download_photo_bytes_from_supabase(photo.storage_path)
+        if not raw:
+            raise HTTPException(status_code=404, detail="Photograph file missing from storage.")
+        safe_name = photo.original_filename.replace('"', "").replace("\r", "").replace("\n", "")
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type=photo.mime_type or "application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+        )
 
     p = Path(photo.storage_path)
     if not p.exists():
@@ -284,10 +294,19 @@ def delete_photo(photo_id: str, user: Profile = Depends(require_admin), db: Sess
     if not owner_ev:
         raise HTTPException(status_code=403, detail="You do not have permission to delete this photograph.")
     # Delete from Supabase Storage or local filesystem
+    fname = photo.original_filename
+    ev_id = photo.event_id
     delete_photo_from_supabase(photo.storage_path, photo.thumbnail_path)
     db.delete(photo)
     db.commit()
-    return GenericMessage(message="Photograph deleted.")
+    log_audit_event(
+        db,
+        action="PHOTO_DELETED",
+        summary=f"Deleted photograph '{fname}' and associated facial embeddings.",
+        actor_id=user.id,
+        event_id=ev_id,
+    )
+    return GenericMessage(message="Photograph and associated embeddings deleted.")
 
 
 @router.get("/photos/{photo_id}/faces", response_model=list[FaceResponse])
@@ -325,6 +344,9 @@ def process_single_photo_endpoint(
     photo = db.query(Photograph).filter(Photograph.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photograph not found.")
+    owner_ev = db.query(Event).filter(Event.id == photo.event_id, Event.created_by == user.id).first()
+    if not owner_ev:
+        raise HTTPException(status_code=403, detail="You do not have permission to process this photograph.")
     result = process_single_photograph(db, photo)
     return {"photo_id": photo_id, **result}
 
@@ -336,10 +358,6 @@ async def process_event_batch(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    event = db.query(Event).filter(Event.id == event_id).first()
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found.")
-
     event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
@@ -368,9 +386,15 @@ async def process_event_batch(
 
 
 @router.get("/processing/{job_id}")
-def get_processing_job(job_id: str, db: Session = Depends(get_db)):
+def get_processing_job(job_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
     job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
     if not job:
+        raise HTTPException(status_code=404, detail="Processing job not found.")
+    if job.event_id:
+        owner_ev = db.query(Event).filter(Event.id == job.event_id, Event.created_by == user.id).first()
+        if not owner_ev:
+            raise HTTPException(status_code=404, detail="Processing job not found.")
+    elif job.created_by != user.id:
         raise HTTPException(status_code=404, detail="Processing job not found.")
     return {
         "id": job.id,
@@ -388,6 +412,9 @@ def get_processing_job(job_id: str, db: Session = Depends(get_db)):
 
 @router.get("/events/{event_id}/jobs")
 def list_event_jobs(event_id: str, user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found.")
     jobs = (
         db.query(ProcessingJob)
         .filter(ProcessingJob.event_id == event_id)

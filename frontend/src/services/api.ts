@@ -37,5 +37,7 @@ export function assetUrl(path?: string | null): string {
 export function getWsUrl(channel: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = import.meta.env.VITE_WS_HOST || window.location.host;
-  return `${proto}//${host}/ws/${channel}`;
+  const token = localStorage.getItem('eventlens_token');
+  const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${proto}//${host}/ws/${channel}${qs}`;
 }

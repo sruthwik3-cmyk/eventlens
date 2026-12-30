@@ -17,8 +17,9 @@ interface AuthContextValue {
     invite_code?: string;
     biometric_consent?: boolean;
   }) => Promise<UserProfile>;
+  completeOAuthLogin: (oauthToken: string) => Promise<UserProfile | null>;
   logout: () => void;
-  refreshProfile: () => Promise<void>;
+  refreshProfile: () => Promise<UserProfile | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -28,20 +29,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('eventlens_token'));
   const [loading, setLoading] = useState<boolean>(true);
 
-  const refreshProfile = useCallback(async () => {
+  const refreshProfile = useCallback(async (): Promise<UserProfile | null> => {
     const saved = localStorage.getItem('eventlens_token');
     if (!saved) {
+      setToken(null);
       setUser(null);
       setLoading(false);
-      return;
+      return null;
     }
     try {
       const { data } = await api.get<UserProfile>('/auth/profile');
+      setToken(saved);
       setUser(data);
+      return data;
     } catch {
       localStorage.removeItem('eventlens_token');
       setToken(null);
       setUser(null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -67,14 +72,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data.user as UserProfile;
   };
 
+  const completeOAuthLogin = async (oauthToken: string): Promise<UserProfile | null> => {
+    localStorage.setItem('eventlens_token', oauthToken);
+    setToken(oauthToken);
+    setLoading(true);
+    return refreshProfile();
+  };
+
   const logout = () => {
+    // Best-effort server audit log before clearing client token
+    const saved = localStorage.getItem('eventlens_token');
+    if (saved) {
+      api.post('/auth/logout').catch(() => {});
+    }
     localStorage.removeItem('eventlens_token');
     setToken(null);
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, refreshProfile }}>
+    <AuthContext.Provider
+      value={{ user, token, loading, login, register, completeOAuthLogin, logout, refreshProfile }}
+    >
       {children}
     </AuthContext.Provider>
   );

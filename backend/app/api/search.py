@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.security import (
     get_optional_user,
     get_current_user,
+    is_platform_admin_user,
     verify_password,
     verify_event_access_jwt,
     build_signed_photo_url,
@@ -132,17 +133,19 @@ async def perform_face_search(
         window_seconds=3600,
     )
 
-    is_admin = bool(user and user.role == "admin")
-    if event.access_type == "private" and event.access_passcode_hash and not is_admin:
+    # Only the owning organizer (or authorized platform admin) may bypass attendee access restrictions
+    is_owner = bool(user and (event.created_by == user.id or is_platform_admin_user(user)))
+    if event.access_type == "private" and event.access_passcode_hash and not is_owner:
         token_ok = verify_event_access_jwt(event_access_token, event.id)
         pass_ok = bool(passcode and verify_password(passcode, event.access_passcode_hash))
         if not token_ok and not pass_ok:
             raise HTTPException(status_code=403, detail="Valid event passcode is required to search this private event.")
 
-    if event.allowed_email_domain and not is_admin:
+    if event.allowed_email_domain and not is_owner:
         req_domain = event.allowed_email_domain.strip().lower().lstrip("@")
         email_val = (attendee_email or (user.email if user else "")).strip().lower()
-        if not email_val or not email_val.endswith(f"@{req_domain}"):
+        parts = email_val.split("@")
+        if len(parts) != 2 or not parts[0] or parts[1] != req_domain:
             raise HTTPException(
                 status_code=403,
                 detail=f"This event is restricted to @{req_domain} email addresses.",
@@ -259,7 +262,7 @@ async def perform_face_search(
         "search_id": search.id,
         "matched_count": len(matches),
         "latency_ms": latency_ms,
-    })
+    }, owner_id=event.created_by)
 
     return _serialize_search(search, db, selfie_warnings=selfie_warnings)
 
@@ -328,6 +331,12 @@ def download_search_zip(search_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Search not found.")
 
     event = db.query(Event).filter(Event.id == search.event_id).first()
+    if event and not event.is_active:
+        raise HTTPException(status_code=410, detail="This event is currently inactive.")
+    if event and event.expires_at:
+        exp = event.expires_at if event.expires_at.tzinfo else event.expires_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) > exp:
+            raise HTTPException(status_code=410, detail="This event link has expired.")
     if event and event.allow_downloads is False:
         raise HTTPException(status_code=403, detail="Downloads are disabled by the organizer for this event.")
 

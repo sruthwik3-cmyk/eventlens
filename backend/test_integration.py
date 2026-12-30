@@ -188,7 +188,7 @@ job_id = r.json().get("job_id")
 if job_id:
     for _ in range(20):
         time.sleep(1)
-        rj = requests.get(f"{BASE}/processing/{job_id}")
+        rj = requests.get(f"{BASE}/processing/{job_id}", headers=headers())
         if rj.json()["status"] in ("completed", "failed"):
             break
     job = rj.json()

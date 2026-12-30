@@ -8,6 +8,7 @@ import requests
 from PIL import Image
 from app.database.session import SessionLocal
 from app.models.entities import Event, EventAccessToken, Photograph, DetectedFace, FacialEmbedding, FaceSearch
+from app.core.security import build_signed_qr_download_url
 from app.services.supabase_service import download_photo_bytes_from_supabase, get_signed_photo_url
 
 BASE = "http://127.0.0.1:8000/api"
@@ -66,11 +67,16 @@ def main():
     qr_bad = requests.get(f"{BASE}/e/invalid-token-does-not-exist", timeout=5)
     check("QR invalid token rejected (404)", qr_bad.status_code == 404, f"status={qr_bad.status_code}")
 
-    qr_png = requests.get(f"{BASE}/events/{ev.id}/qr/download?format=png", timeout=8)
-    check("QR PNG download", qr_png.status_code == 200 and len(qr_png.content) > 500, f"{len(qr_png.content)} bytes")
+    qr_unauth = requests.get(f"{BASE}/events/{ev.id}/qr/download?format=png", timeout=8)
+    check("Unsigned QR download blocked (403)", qr_unauth.status_code == 403, f"status={qr_unauth.status_code}")
 
-    qr_pdf = requests.get(f"{BASE}/events/{ev.id}/qr/download?format=pdf", timeout=8)
-    check("QR PDF download", qr_pdf.status_code == 200 and qr_pdf.content.startswith(b"%PDF"), f"{len(qr_pdf.content)} bytes")
+    qr_png_path = build_signed_qr_download_url(ev.id, fmt="png").removeprefix("/api")
+    qr_png = requests.get(f"{BASE}{qr_png_path}", timeout=8)
+    check("Signed QR PNG download", qr_png.status_code == 200 and len(qr_png.content) > 500, f"{len(qr_png.content)} bytes")
+
+    qr_pdf_path = build_signed_qr_download_url(ev.id, fmt="pdf").removeprefix("/api")
+    qr_pdf = requests.get(f"{BASE}{qr_pdf_path}", timeout=8)
+    check("Signed QR PDF download", qr_pdf.status_code == 200 and qr_pdf.content.startswith(b"%PDF"), f"{len(qr_pdf.content)} bytes")
 
     # 4. Supabase signed URLs & unsigned access guard
     p_single = next((p for p in photos if p.face_count == 1), photos[0])

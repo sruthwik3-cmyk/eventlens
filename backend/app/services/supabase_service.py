@@ -132,9 +132,24 @@ def upload_photo_to_supabase(
         }
 
     except Exception as exc:
-        logger.error("Supabase upload failed for %s: %s — falling back to local", original_filename, exc)
-        from app.services.storage_service import save_event_photo
-        return save_event_photo(event_id, file_data, original_filename)
+        logger.error("Supabase upload failed for %s: %s", original_filename, exc)
+        # Never silently fall back to ephemeral local storage when Supabase is configured
+        raise RuntimeError(f"Private cloud storage upload failed for '{original_filename}': {exc}") from exc
+
+
+def upload_cover_to_supabase(event_id: str, file_data: bytes, ext: str, mime_type: str = "image/jpeg") -> str:
+    """Upload event cover image to private Supabase Storage bucket."""
+    sb = get_supabase()
+    if sb is None:
+        from app.services.storage_service import save_cover_image
+        return save_cover_image(event_id, file_data, f"cover{ext}")
+    cover_key = f"covers/{event_id}/{uuid.uuid4()}{ext}"
+    sb.storage.from_(settings.SUPABASE_STORAGE_BUCKET).upload(
+        path=cover_key,
+        file=file_data,
+        file_options={"content-type": mime_type, "upsert": "true"},
+    )
+    return cover_key
 
 
 def download_photo_bytes_from_supabase(storage_path: str) -> bytes | None:
@@ -156,7 +171,7 @@ def get_signed_photo_url(storage_path: str, expires_in: int = 1800) -> str:
     Falls back to the local signed URL mechanism when Supabase is not configured.
     """
     sb = get_supabase()
-    if sb is None or not (storage_path.startswith("events/") or storage_path.startswith("thumbnails/")):
+    if sb is None or not (storage_path.startswith("events/") or storage_path.startswith("thumbnails/") or storage_path.startswith("covers/")):
         # Local path — use HMAC signed URL
         return ""   # caller uses build_signed_photo_url from security.py
 
@@ -177,7 +192,7 @@ def delete_photo_from_supabase(storage_path: str, thumbnail_path: str | None = N
 
     paths_to_delete = [p for p in [storage_path, thumbnail_path] if p]
 
-    if sb and (storage_path.startswith("events/") or storage_path.startswith("thumbnails/")):
+    if sb and (storage_path.startswith("events/") or storage_path.startswith("thumbnails/") or storage_path.startswith("covers/")):
         try:
             sb.storage.from_(settings.SUPABASE_STORAGE_BUCKET).remove(paths_to_delete)
             logger.info("Deleted from Supabase Storage: %s", paths_to_delete)

@@ -6,9 +6,12 @@ from sqlalchemy.orm import Session
 
 from app.core.security import (
     require_admin,
+    get_optional_user,
     generate_event_token,
     log_audit_event,
     verify_password,
+    verify_resource_token,
+    build_signed_qr_download_url,
     create_event_access_jwt,
     check_rate_limit,
 )
@@ -56,7 +59,7 @@ def _serialize_qr(event: Event, tok: EventAccessToken) -> QRResponse:
         event_url=url,
         is_active=tok.is_active,
         scan_count=tok.scan_count,
-        qr_image_url=f"/api/events/{event.id}/qr/download?format=png",
+        qr_image_url=build_signed_qr_download_url(event.id, fmt="png"),
         created_at=tok.created_at,
     )
 
@@ -104,11 +107,17 @@ def get_event_qr(event_id: str, user: Profile = Depends(require_admin), db: Sess
 def download_event_qr(
     event_id: str,
     format: str = Query(default="png", pattern="^(png|pdf)$"),
+    sig: str | None = Query(default=None),
+    exp: int | None = Query(default=None),
+    user: Profile | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
+    is_owner = bool(user and event.created_by == user.id)
+    if not is_owner and not verify_resource_token("qr", event_id, sig, exp):
+        raise HTTPException(status_code=403, detail="Authorized organizer access or valid signed QR link required.")
     tok = _get_or_create_token(event, db)
     url = build_event_url(tok.token)
 
@@ -135,7 +144,7 @@ def update_qr_status(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    event = db.query(Event).filter(Event.id == event_id).first()
+    event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     tok = _get_or_create_token(event, db, user.id)
@@ -161,6 +170,10 @@ def resolve_event_by_token(event_token: str, response: Response, db: Session = D
         raise HTTPException(status_code=404, detail="Invalid or unrecognized QR code. Please ask the event organizer for the latest QR link.")
     if not tok.is_active:
         raise HTTPException(status_code=410, detail="This QR code has been deactivated by the event organizer.")
+    if tok.expires_at:
+        tok_exp = tok.expires_at if tok.expires_at.tzinfo else tok.expires_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) > tok_exp:
+            raise HTTPException(status_code=410, detail="This QR code has expired.")
 
     event = db.query(Event).filter(Event.id == tok.event_id).first()
     if not event:
@@ -192,6 +205,7 @@ def resolve_event_by_token(event_token: str, response: Response, db: Session = D
         "requires_email_domain": event.allowed_email_domain,
         "allow_downloads": event.allow_downloads if event.allow_downloads is not None else True,
         "retention_days": event.retention_days or 30,
+        "biometric_retention_days": getattr(event, "biometric_retention_days", None) or 30,
         "cover_image_url": f"/api/events/{event.id}/cover" if event.cover_image_path else None,
         "photo_count": photo_count,
         "face_count": face_count,
@@ -220,6 +234,10 @@ def verify_private_event_passcode(
     event = db.query(Event).filter(Event.id == tok.event_id).first()
     if not event or not event.is_active:
         raise HTTPException(status_code=410, detail="This event is currently inactive.")
+    if event.expires_at:
+        exp = event.expires_at if event.expires_at.tzinfo else event.expires_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) > exp:
+            raise HTTPException(status_code=410, detail="This event link has expired.")
 
     client_ip = request.client.host if request.client else "unknown"
     check_rate_limit(key=f"passcode:{event.id}:{client_ip}", max_requests=10, window_seconds=900)

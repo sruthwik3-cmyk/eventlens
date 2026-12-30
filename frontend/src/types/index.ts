@@ -2,11 +2,12 @@ export interface UserProfile {
   id: string;
   full_name: string;
   email: string;
-  role: 'admin' | 'customer';
+  role: 'admin' | 'organizer' | 'superadmin' | 'customer';
   organization_id?: string | null;
   organization_name?: string | null;
   avatar_url?: string | null;
   is_active: boolean;
+  is_platform_admin?: boolean;
   biometric_consent: boolean;
   created_at: string;
 }
@@ -31,6 +32,7 @@ export interface EventItem {
   allowed_email_domain?: string | null;
   max_searches_per_ip: number;
   retention_days: number;
+  biometric_retention_days?: number;
   photo_count: number;
   processed_count: number;
   face_count: number;

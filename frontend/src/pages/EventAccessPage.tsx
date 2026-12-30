@@ -53,6 +53,7 @@ interface PublicEventInfo {
   is_active: boolean;
   allow_downloads: boolean;
   retention_days: number;
+  biometric_retention_days?: number;
   qr_token: string;
 }
 
@@ -552,21 +553,6 @@ export function EventAccessPage() {
 
                 {/* Right: Controls & Consent */}
                 <div className="lg:col-span-7 space-y-6">
-                  {event.requires_passcode && (
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-brand-400" /> Event Access Password Required
-                      </label>
-                      <input
-                        type="password"
-                        value={passcode}
-                        onChange={(e) => setPasscode(e.target.value)}
-                        placeholder="Enter the password shared by the organizer"
-                        className="input-field"
-                      />
-                    </div>
-                  )}
-
                   {event.requires_email_domain && (
                     <div>
                       <label className="block text-xs font-medium text-slate-600 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5">

@@ -79,13 +79,16 @@ def validate_image_bytes(data: bytes, filename: str) -> tuple[str, int, int, str
             detail=f"Unsupported image format '{ext}'. Allowed: JPG, JPEG, PNG, WebP.",
         )
 
+    # Protect against decompression bombs (50 MP max)
+    Image.MAX_IMAGE_PIXELS = 50_000_000
+
     try:
         with Image.open(io.BytesIO(data)) as img:
             img.verify()
         with Image.open(io.BytesIO(data)) as img:
+            fmt = (img.format or "").upper()
             img = ImageOps.exif_transpose(img)
             width, height = img.size
-            fmt = (img.format or "").upper()
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -98,7 +101,18 @@ def validate_image_bytes(data: bytes, filename: str) -> tuple[str, int, int, str
         "PNG": "image/png",
         "WEBP": "image/webp",
     }
-    mime = mime_map.get(fmt, "image/jpeg")
+    if fmt not in mime_map:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported actual image content '{fmt or 'unknown'}' in '{filename}'. Allowed: JPEG, PNG, WebP.",
+        )
+    if width < 16 or height < 16:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Image dimensions ({width}x{height}) are too small.",
+        )
+
+    mime = mime_map[fmt]
     if ext == ".jpg":
         ext = ".jpeg"
     return ext, width, height, mime

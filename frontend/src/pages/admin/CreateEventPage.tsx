@@ -36,6 +36,7 @@ export function CreateEventPage() {
   const [allowedEmailDomain, setAllowedEmailDomain] = useState('');
   const [maxSearchesPerIp, setMaxSearchesPerIp]     = useState(40);
   const [retentionDays, setRetentionDays]           = useState(30);
+  const [biometricRetentionDays, setBiometricRetentionDays] = useState(30);
   const [allowDownloads, setAllowDownloads]         = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -59,6 +60,7 @@ export function CreateEventPage() {
         allowed_email_domain: allowedEmailDomain.trim() || undefined,
         max_searches_per_ip: maxSearchesPerIp,
         retention_days: retentionDays,
+        biometric_retention_days: biometricRetentionDays,
         allow_downloads: allowDownloads,
       });
 
@@ -281,9 +283,15 @@ export function CreateEventPage() {
                   onChange={(e) => setMaxSearchesPerIp(Number(e.target.value))} className="input-field" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Selfie Retention (days)</label>
+                <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Photograph Retention (days)</label>
                 <input type="number" min={1} max={3650} value={retentionDays}
                   onChange={(e) => setRetentionDays(Number(e.target.value))} className="input-field" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Biometric Data Retention (days)</label>
+                <input type="number" min={1} max={3650} value={biometricRetentionDays}
+                  onChange={(e) => setBiometricRetentionDays(Number(e.target.value))} className="input-field" />
+                <p className="text-[11px] text-zinc-600 mt-1">Selfies are deleted immediately in memory; this controls stored face embeddings.</p>
               </div>
               <div className="sm:col-span-2">
                 <label className="flex items-center gap-3 cursor-pointer">

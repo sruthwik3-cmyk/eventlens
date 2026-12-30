@@ -21,7 +21,12 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "eventlens-dev-secret-min32-replace-in-prod-2027xyzABC"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
-    ADMIN_INVITE_CODE: str = "EVENTLENS-ADMIN-2027"
+    # Comma-separated emails granted platform-administrator privileges
+    PLATFORM_ADMIN_EMAILS: str = ""
+    # When True, organizer registration requires a valid DB-backed invite code
+    REQUIRE_INVITE_CODE: bool = False
+    # Deprecated legacy env var kept only so existing .env files don't fail parsing
+    ADMIN_INVITE_CODE: str = ""
 
     # ── Database ──────────────────────────────────────────────────────────
     # Set to PostgreSQL connection string to use Supabase/PostgreSQL.
@@ -41,10 +46,11 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_MB: int = 25
     SELFIE_RETENTION_SECONDS: int = 0
 
-    # ── Google Drive OAuth ────────────────────────────────────────────────
+    # ── Google Drive & Login OAuth ────────────────────────────────────────
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/google-drive/callback"
+    GOOGLE_LOGIN_REDIRECT_URI: str = ""
 
     # ── Face Recognition & DMML ───────────────────────────────────────────
     FACE_MODEL_BACKEND: str = "auto"   # auto | insightface | opencv
@@ -62,6 +68,20 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> List[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def platform_admin_emails_list(self) -> List[str]:
+        return [e.strip().lower() for e in self.PLATFORM_ADMIN_EMAILS.split(",") if e.strip()]
+
+    @property
+    def effective_google_login_redirect_uri(self) -> str:
+        if self.GOOGLE_LOGIN_REDIRECT_URI.strip():
+            return self.GOOGLE_LOGIN_REDIRECT_URI.strip()
+        return f"{self.BACKEND_BASE_URL.rstrip('/')}/api/auth/google/callback"
+
+    @property
+    def has_insecure_default_secret(self) -> bool:
+        return self.SECRET_KEY.startswith("eventlens-dev-secret") or len(self.SECRET_KEY) < 32
 
     @property
     def storage_path(self) -> Path:

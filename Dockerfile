@@ -55,5 +55,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=8s --start-period=25s --retries=3 \
   CMD sh -c 'curl -fsS "http://127.0.0.1:${PORT:-8000}/api/health" || exit 1'
 
-# Single worker keeps memory well under Railway's 512 MB free limit and preserves WebSocket state
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+# Single worker keeps memory well under 512 MB free limit and preserves WebSocket state;
+# proxy-headers ensures real client IP is preserved behind Render/reverse proxies for rate limiting
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers --forwarded-allow-ips=*"]

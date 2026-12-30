@@ -24,6 +24,7 @@ export function ManageEventsPage() {
     allowed_email_domain: '',
     max_searches_per_ip: 40,
     retention_days: 30,
+    biometric_retention_days: 30,
     allow_downloads: true,
   });
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -59,6 +60,7 @@ export function ManageEventsPage() {
       allowed_email_domain: ev.allowed_email_domain || '',
       max_searches_per_ip: ev.max_searches_per_ip || 40,
       retention_days: ev.retention_days || 30,
+      biometric_retention_days: ev.biometric_retention_days || 30,
       allow_downloads: ev.allow_downloads !== false,
     });
   };
@@ -197,7 +199,7 @@ export function ManageEventsPage() {
 
       {editing && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={saveEdit} className="card-surface max-w-lg w-full p-6 space-y-4">
+          <form onSubmit={saveEdit} className="card-surface max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-lg">Edit Event</h3>
               <button type="button" onClick={() => setEditing(null)} className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800">
@@ -285,9 +287,14 @@ export function ManageEventsPage() {
                       onChange={(e) => setEditForm({ ...editForm, max_searches_per_ip: Number(e.target.value) })} className="input-field" />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">Retention Days</label>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Photo Retention (days)</label>
                     <input type="number" min={1} max={3650} value={editForm.retention_days}
                       onChange={(e) => setEditForm({ ...editForm, retention_days: Number(e.target.value) })} className="input-field" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Biometric Retention (days)</label>
+                    <input type="number" min={1} max={3650} value={editForm.biometric_retention_days}
+                      onChange={(e) => setEditForm({ ...editForm, biometric_retention_days: Number(e.target.value) })} className="input-field" />
                   </div>
                   <div className="col-span-2">
                     <label className="flex items-center gap-2 cursor-pointer text-sm text-slate-600 dark:text-zinc-300">

@@ -1,14 +1,16 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import (
     require_admin,
     generate_event_code,
     generate_event_token,
     hash_password,
+    build_signed_photo_url,
     log_audit_event,
 )
 from app.database.session import get_db
@@ -27,8 +29,14 @@ from app.models.entities import (
 from app.schemas.schemas import EventCreateRequest, EventUpdateRequest, EventResponse, GenericMessage
 from app.services.qr_service import build_event_url, save_qr_png
 from app.services.storage_service import save_cover_image
+from app.services.supabase_service import (
+    delete_photo_from_supabase,
+    upload_cover_to_supabase,
+    get_signed_photo_url,
+)
 
 router = APIRouter(prefix="/events", tags=["Events"])
+settings = get_settings()
 
 
 def serialize_event(event: Event, db: Session) -> EventResponse:
@@ -67,6 +75,7 @@ def serialize_event(event: Event, db: Session) -> EventResponse:
         allowed_email_domain=event.allowed_email_domain,
         max_searches_per_ip=event.max_searches_per_ip or 40,
         retention_days=event.retention_days or 30,
+        biometric_retention_days=getattr(event, "biometric_retention_days", None) or 30,
         photo_count=photo_count,
         processed_count=processed_count,
         face_count=face_count,
@@ -104,7 +113,14 @@ def admin_dashboard_stats(user: Profile = Depends(require_admin), db: Session = 
     else:
         total_photos = processed_photos = failed_photos = pending_photos = total_faces = total_searches = 0
         recent_events = recent_photos = recent_searches = []
-    total_customers = db.query(Profile).filter(Profile.role == "customer").count()
+    # Scoped strictly to this organizer's events (no cross-tenant customer count leak)
+    total_customers = (
+        db.query(FaceSearch.customer_id)
+        .filter(FaceSearch.event_id.in_(my_event_ids), FaceSearch.customer_id.is_not(None))
+        .distinct()
+        .count()
+        if my_event_ids else 0
+    )
 
     return {
         "totals": {
@@ -128,7 +144,7 @@ def admin_dashboard_stats(user: Profile = Depends(require_admin), db: Session = 
                 "status": p.processing_status,
                 "face_count": p.face_count,
                 "source": p.source,
-                "thumbnail_url": f"/api/photos/{p.id}/file?thumb=true",
+                "thumbnail_url": build_signed_photo_url(p.id, thumb=True),
                 "created_at": p.created_at,
             }
             for p in recent_photos
@@ -186,6 +202,7 @@ def create_event(
         allowed_email_domain=domain or None,
         max_searches_per_ip=payload.max_searches_per_ip,
         retention_days=payload.retention_days,
+        biometric_retention_days=payload.biometric_retention_days,
         is_active=True,
     )
     db.add(event)
@@ -258,7 +275,17 @@ def list_audit_logs(user: Profile = Depends(require_admin), db: Session = Depend
 
 @router.post("/maintenance/cleanup-stale-jobs")
 def cleanup_stale_jobs(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
-    stale = db.query(ProcessingJob).filter(ProcessingJob.status.in_(["queued", "running"])).all()
+    my_event_ids = [r[0] for r in db.query(Event.id).filter(Event.created_by == user.id).all()]
+    if not my_event_ids:
+        return {"cleaned_jobs": 0}
+    stale = (
+        db.query(ProcessingJob)
+        .filter(
+            ProcessingJob.event_id.in_(my_event_ids),
+            ProcessingJob.status.in_(["queued", "running"]),
+        )
+        .all()
+    )
     count = len(stale)
     for j in stale:
         j.status = "failed"
@@ -333,20 +360,12 @@ def delete_event(
     name = event.name
     code = event.event_code
 
-    # Delete physical files for all event photos + cover
+    # Delete physical files from Supabase Storage or local filesystem
     photos = db.query(Photograph).filter(Photograph.event_id == event_id).all()
     for p in photos:
-        for path_str in (p.storage_path, p.thumbnail_path):
-            if path_str:
-                try:
-                    Path(path_str).unlink(missing_ok=True)
-                except Exception:
-                    pass
+        delete_photo_from_supabase(p.storage_path, p.thumbnail_path)
     if event.cover_image_path:
-        try:
-            Path(event.cover_image_path).unlink(missing_ok=True)
-        except Exception:
-            pass
+        delete_photo_from_supabase(event.cover_image_path, None)
 
     db.delete(event)
     db.commit()
@@ -372,7 +391,12 @@ async def upload_event_cover(
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     data = await file.read()
-    path = save_cover_image(event.id, data, file.filename or "cover.jpg")
+    from app.services.storage_service import validate_image_bytes
+    ext, _, _, mime = validate_image_bytes(data, file.filename or "cover.jpg")
+    if settings.supabase_configured:
+        path = upload_cover_to_supabase(event.id, data, ext, mime)
+    else:
+        path = save_cover_image(event.id, data, file.filename or "cover.jpg")
     event.cover_image_path = path
     event.updated_at = utcnow()
     db.commit()
@@ -385,6 +409,11 @@ def get_event_cover(event_id: str, db: Session = Depends(get_db)):
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event or not event.cover_image_path:
         raise HTTPException(status_code=404, detail="Cover image not found.")
+    if event.cover_image_path.startswith(("events/", "covers/")):
+        signed_url = get_signed_photo_url(event.cover_image_path, expires_in=1800)
+        if signed_url:
+            return RedirectResponse(url=signed_url, status_code=302)
+        raise HTTPException(status_code=503, detail="Could not generate cover image link.")
     p = Path(event.cover_image_path)
     if not p.exists():
         raise HTTPException(status_code=404, detail="Cover image file missing.")

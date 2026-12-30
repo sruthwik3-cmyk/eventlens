@@ -123,43 +123,37 @@ export function AdminDashboardPage() {
 
   const t = data?.totals;
 
-  /* ── KPI cards ── */
+  /* ── KPI cards (real database counts only — no hardcoded trends) ── */
   const kpis = [
     {
-      label: 'Total Events',       value: t?.events ?? 0,
+      label: 'My Events',          value: t?.events ?? 0,
       sub: `${t?.active_events ?? 0} active`,
       icon: CalendarDays, color: '#6366f1', bg: 'rgba(99,102,241,0.12)',
-      trend: '+12%',
     },
     {
       label: 'Total Photographs',  value: t?.photographs ?? 0,
       sub: `${t?.pending_photographs ?? 0} pending`,
       icon: Images, color: '#06b6d4', bg: 'rgba(6,182,212,0.12)',
-      trend: '+8%',
     },
     {
       label: 'Detected Faces',     value: t?.detected_faces ?? 0,
       sub: 'Embeddings indexed',
       icon: ScanFace, color: '#8b5cf6', bg: 'rgba(139,92,246,0.12)',
-      trend: '+24%',
     },
     {
       label: 'Face Searches',      value: t?.face_searches ?? 0,
       sub: 'KNN + Cosine queries',
       icon: Search, color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',
-      trend: '+5%',
     },
     {
       label: 'Processed Photos',   value: t?.processed_photographs ?? 0,
       sub: `${t?.success_rate ?? 0}% success`,
       icon: CheckCircle2, color: '#10b981', bg: 'rgba(16,185,129,0.12)',
-      trend: '+3%',
     },
     {
-      label: 'Registered Users',   value: t?.customers ?? 0,
-      sub: 'Attendee accounts',
+      label: 'Signed-in Attendees', value: t?.customers ?? 0,
+      sub: 'Searched your events',
       icon: Users, color: '#ec4899', bg: 'rgba(236,72,153,0.12)',
-      trend: '+18%',
     },
   ];
 
@@ -240,10 +234,6 @@ export function AdminDashboardPage() {
                   style={{ background: k.bg }}>
                   <k.icon className="w-5 h-5" style={{ color: k.color }} />
                 </div>
-                <span className="text-[11px] font-semibold flex items-center gap-0.5"
-                  style={{ color: '#10b981' }}>
-                  <TrendingUp className="w-3 h-3" /> {k.trend}
-                </span>
               </div>
             </div>
             {/* Bottom accent bar */}

@@ -28,8 +28,14 @@ export function ProtectedRoute({
     return <Navigate to={target} state={{ from: location.pathname }} replace />;
   }
 
-  if (allowedRole && user.role !== allowedRole) {
-    return <Navigate to={user.role === 'admin' ? '/admin' : '/customer'} replace />;
+  if (allowedRole) {
+    const isOrg = user.role === 'admin' || user.role === 'organizer' || user.role === 'superadmin';
+    if (allowedRole === 'admin' && !isOrg) {
+      return <Navigate to="/customer" replace />;
+    }
+    if (allowedRole === 'customer' && user.role !== 'customer') {
+      return <Navigate to="/admin" replace />;
+    }
   }
 
   return <>{children}</>;

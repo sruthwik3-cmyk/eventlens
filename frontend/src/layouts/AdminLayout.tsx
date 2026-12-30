@@ -32,8 +32,8 @@ const navItems = [
   { to: '/admin/processing', icon: Cpu, label: 'Face Processing' },
   { to: '/admin/dmml', icon: BarChart3, label: 'DMML Analytics' },
   { to: '/admin/dmml-docs', icon: BookOpen, label: 'DMML Docs' },
-  { to: '/admin/users', icon: Users, label: 'User Management' },
-  { to: '/admin/settings', icon: Settings, label: 'Settings' },
+  { to: '/admin/users', icon: Users, label: 'User Management', platformAdminOnly: true },
+  { to: '/admin/settings', icon: Settings, label: 'Settings & Audit' },
 ];
 
 export function AdminLayout() {
@@ -60,9 +60,11 @@ export function AdminLayout() {
 
       <div className="px-3 py-4 flex-1 overflow-y-auto space-y-1">
         <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
-          Organizer Portal
+          {user?.is_platform_admin ? 'Administrator Portal' : 'Organizer Portal'}
         </p>
-        {navItems.map((item) => (
+        {navItems
+          .filter((item) => !item.platformAdminOnly || user?.is_platform_admin)
+          .map((item) => (
           <NavLink
             key={item.to}
             to={item.to}

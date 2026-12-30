@@ -2,13 +2,15 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import get_settings
-from app.database.session import init_db, test_connection
+from app.core.security import get_user_from_raw_token, is_organizer_role
+from app.database.session import init_db, test_connection, SessionLocal
+from app.models.entities import Event, ProcessingJob, utcnow
 from app.dmml.feature_extraction import get_face_pipeline
 from app.services.ws_manager import ws_manager
 from app.api import auth, events, photos, qr, search, dmml, google_drive
@@ -23,12 +25,14 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Fail loudly in production instead of silently falling back to SQLite/local storage
+    # Fail loudly in production instead of silently falling back to SQLite/local storage/default secrets
     if settings.ENVIRONMENT.lower() == "production":
         if not settings.use_postgres:
             raise RuntimeError("PRODUCTION CONFIGURATION ERROR: DATABASE_URL must point to PostgreSQL/Supabase when ENVIRONMENT=production.")
         if not settings.supabase_configured:
             raise RuntimeError("PRODUCTION CONFIGURATION ERROR: SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY are required when ENVIRONMENT=production.")
+        if settings.has_insecure_default_secret:
+            raise RuntimeError("PRODUCTION CONFIGURATION ERROR: SECRET_KEY must be set to a secure random string (>= 32 chars) in production.")
 
     # 1. Database
     init_db()
@@ -37,6 +41,21 @@ async def lifespan(app: FastAPI):
         "Database: %s | hosted: %s | status: %s",
         db_status.get("dialect"), db_status.get("hosted"), db_status.get("status"),
     )
+
+    # 1b. Recover any processing jobs orphaned by a previous server restart
+    try:
+        _db = SessionLocal()
+        stale = _db.query(ProcessingJob).filter(ProcessingJob.status.in_(["queued", "running"])).all()
+        if stale:
+            for j in stale:
+                j.status = "failed"
+                j.message = "Interrupted by server restart — use Retry / Process Pending."
+                j.updated_at = utcnow()
+            _db.commit()
+            logger.info("Marked %d interrupted processing job(s) as failed.", len(stale))
+        _db.close()
+    except Exception as exc:
+        logger.warning("Could not recover stale processing jobs: %s", exc)
 
     # 2. Supabase Storage bucket (only when configured)
     if settings.supabase_configured:
@@ -126,17 +145,40 @@ def health_check():
 
 
 @app.websocket("/ws/admin")
-async def ws_admin(websocket: WebSocket):
-    await ws_manager.connect_admin(websocket)
+async def ws_admin(websocket: WebSocket, token: str | None = Query(default=None)):
+    db = SessionLocal()
+    try:
+        user = get_user_from_raw_token(token, db)
+        if not user or not is_organizer_role(user.role):
+            await websocket.close(code=4401)
+            return
+        user_id = user.id
+    finally:
+        db.close()
+
+    await ws_manager.connect_admin(user_id, websocket)
     try:
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
-        ws_manager.disconnect_admin(websocket)
+        ws_manager.disconnect_admin(user_id, websocket)
 
 
 @app.websocket("/ws/events/{event_id}")
-async def ws_event(websocket: WebSocket, event_id: str):
+async def ws_event(websocket: WebSocket, event_id: str, token: str | None = Query(default=None)):
+    db = SessionLocal()
+    try:
+        user = get_user_from_raw_token(token, db)
+        if not user or not is_organizer_role(user.role):
+            await websocket.close(code=4401)
+            return
+        event = db.query(Event).filter(Event.id == event_id, Event.created_by == user.id).first()
+        if not event:
+            await websocket.close(code=4403)
+            return
+    finally:
+        db.close()
+
     await ws_manager.connect_event(event_id, websocket)
     try:
         while True:

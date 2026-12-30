@@ -18,32 +18,49 @@ export function AuthPage({ portal, defaultMode = 'login' }: AuthPageProps) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [orgName, setOrgName] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [inviteRequired, setInviteRequired] = useState(false);
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const { login, register, refreshProfile } = useAuth();
+  const { login, register, completeOAuthLogin } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string })?.from;
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  // Handle Google OAuth redirect back to /admin/login
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const gToken = params.get('google_token');
-    const gError = params.get('google_error');
+    if (portal === 'admin') {
+      api
+        .get<{ invite_code_required?: boolean }>('/auth/admin-bootstrap-status')
+        .then((r) => setInviteRequired(Boolean(r.data?.invite_code_required)))
+        .catch(() => {});
+    }
+  }, [portal]);
+
+  // Handle Google OAuth redirect back to /admin/login (reads fragment # first, search ? fallback)
+  useEffect(() => {
+    const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const searchParams = new URLSearchParams(location.search);
+    const gToken = hashParams.get('google_token') || searchParams.get('google_token');
+    const gError = searchParams.get('google_error') || hashParams.get('google_error');
     if (gToken) {
-      localStorage.setItem('eventlens_token', gToken);
-      refreshProfile().then(() => {
-        showToast('Signed in with Google successfully!', 'success');
-        navigate('/admin', { replace: true });
+      // Clear token from URL bar immediately
+      window.history.replaceState({}, document.title, location.pathname);
+      completeOAuthLogin(gToken).then((profile) => {
+        if (profile && (profile.role === 'admin' || profile.role === 'organizer' || profile.role === 'superadmin')) {
+          showToast(`Signed in with Google as ${profile.full_name}!`, 'success');
+          navigate('/admin', { replace: true });
+        } else {
+          showToast('Google authentication succeeded, but no valid organizer profile could be loaded.', 'error');
+        }
       });
     } else if (gError) {
       showToast(gError, 'error');
       navigate(location.pathname, { replace: true });
     }
-  }, [location.search]);
+  }, [location.search, location.hash]);
 
   const handleGoogleSignIn = async () => {
     setGoogleLoading(true);
@@ -85,6 +102,7 @@ export function AuthPage({ portal, defaultMode = 'login' }: AuthPageProps) {
           confirm_password: confirmPassword,
           role: portal,
           organization_name: portal === 'admin' ? orgName : undefined,
+          invite_code: portal === 'admin' && inviteCode.trim() ? inviteCode.trim() : undefined,
           biometric_consent: consent,
         });
         showToast('Account created successfully!', 'success');
@@ -201,21 +219,36 @@ export function AuthPage({ portal, defaultMode = 'login' }: AuthPageProps) {
                 </div>
 
                 {isAdmin && (
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
-                      Organization / College Name
-                    </label>
-                    <div className="relative">
-                      <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
+                        Organization / College Name
+                      </label>
+                      <div className="relative">
+                        <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={orgName}
+                          onChange={(e) => setOrgName(e.target.value)}
+                          placeholder="e.g., MLR Institute of Technology"
+                          className="input-field pl-10"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
+                        Invitation Code {inviteRequired ? '*' : '(optional)'}
+                      </label>
                       <input
                         type="text"
-                        value={orgName}
-                        onChange={(e) => setOrgName(e.target.value)}
-                        placeholder="e.g., MLR Institute of Technology"
-                        className="input-field pl-10"
+                        required={inviteRequired}
+                        value={inviteCode}
+                        onChange={(e) => setInviteCode(e.target.value)}
+                        placeholder="EL-XXXXXXXX-XXXXXXXX"
+                        className="input-field font-mono text-xs"
                       />
                     </div>
-                  </div>
+                  </>
                 )}
 
                 {!isAdmin && (

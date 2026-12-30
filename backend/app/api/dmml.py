@@ -104,10 +104,7 @@ def get_dmml_analytics(
     ]
 
     labeled_count = face_q.filter(DetectedFace.label.is_not(None), DetectedFace.label != "").count()
-    mismatch_q = db.query(MatchFeedback)
-    if event_id:
-        mismatch_q = mismatch_q.filter(MatchFeedback.event_id == event_id)
-    mismatch_reports = mismatch_q.count()
+    mismatch_reports = db.query(MatchFeedback).filter(MatchFeedback.event_id.in_(target_ids)).count()
     near_dup_count = photo_q.filter(Photograph.is_near_duplicate.is_(True)).count()
 
     return {
@@ -132,6 +129,15 @@ def get_dmml_analytics(
     }
 
 
+def _resolve_owned_event_ids(user: Profile, event_id: str | None, db: Session) -> list[str]:
+    my_event_ids = [r[0] for r in db.query(Event.id).filter(Event.created_by == user.id).all()]
+    if event_id:
+        if event_id not in my_event_ids:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        return [event_id]
+    return my_event_ids
+
+
 @router.get("/clusters")
 def get_kmeans_clusters(
     event_id: str | None = Query(default=None),
@@ -140,12 +146,26 @@ def get_kmeans_clusters(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    q = db.query(FacialEmbedding, DetectedFace).join(
-        DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id
+    target_ids = _resolve_owned_event_ids(user, event_id, db)
+    if not target_ids:
+        return {
+            "status": "empty",
+            "message": "No events or facial embeddings available for clustering.",
+            "n_samples": 0,
+            "n_clusters": 0,
+            "silhouette_score": None,
+            "inertia": None,
+            "cluster_distribution": [],
+            "points": [],
+            "elbow": [],
+        }
+
+    rows = (
+        db.query(FacialEmbedding, DetectedFace)
+        .join(DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id)
+        .filter(FacialEmbedding.event_id.in_(target_ids))
+        .all()
     )
-    if event_id:
-        q = q.filter(FacialEmbedding.event_id == event_id)
-    rows = q.all()
 
     face_ids = [f.id for _, f in rows]
     photo_ids = [f.photograph_id for _, f in rows]
@@ -160,7 +180,10 @@ def get_kmeans_clusters(
 
     if persist and result.get("assignments"):
         for fid, cid in result["assignments"].items():
-            db.query(DetectedFace).filter(DetectedFace.id == fid).update({"cluster_id": cid})
+            db.query(DetectedFace).filter(
+                DetectedFace.id == fid,
+                DetectedFace.event_id.in_(target_ids),
+            ).update({"cluster_id": cid}, synchronize_session=False)
         db.commit()
 
     # Don't bloat response with raw assignment map
@@ -178,6 +201,9 @@ def label_face(
     face = db.query(DetectedFace).filter(DetectedFace.id == face_id).first()
     if not face:
         raise HTTPException(status_code=404, detail="Detected face not found.")
+    owner_ev = db.query(Event).filter(Event.id == face.event_id, Event.created_by == user.id).first()
+    if not owner_ev:
+        raise HTTPException(status_code=403, detail="You do not have permission to label this face.")
     face.label = label.strip()
     db.commit()
     return {"face_id": face.id, "label": face.label}
@@ -191,12 +217,20 @@ def benchmark_brute_force_vs_knn(
     db: Session = Depends(get_db),
 ):
     """Compare real Brute-force cosine dot-product vs. scikit-learn KNN on stored embeddings."""
-    q = db.query(FacialEmbedding, DetectedFace).join(
-        DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id
+    target_ids = _resolve_owned_event_ids(user, event_id, db)
+    if not target_ids:
+        return {
+            "status": "insufficient_data",
+            "message": "At least 2 stored facial embeddings are required to run the Brute-force vs. KNN benchmark.",
+            "candidate_count": 0,
+        }
+
+    rows = (
+        db.query(FacialEmbedding, DetectedFace)
+        .join(DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id)
+        .filter(FacialEmbedding.event_id.in_(target_ids))
+        .all()
     )
-    if event_id:
-        q = q.filter(FacialEmbedding.event_id == event_id)
-    rows = q.all()
 
     if len(rows) < 2:
         return {
@@ -215,8 +249,21 @@ def benchmark_brute_force_vs_knn(
 
 
 @router.get("/evaluation")
-def list_evaluations(user: Profile = Depends(require_admin), db: Session = Depends(get_db)):
-    evals = db.query(ModelEvaluation).order_by(ModelEvaluation.created_at.desc()).limit(20).all()
+def list_evaluations(
+    event_id: str | None = Query(default=None),
+    user: Profile = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    my_event_ids = [r[0] for r in db.query(Event.id).filter(Event.created_by == user.id).all()]
+    q = db.query(ModelEvaluation).filter(
+        (ModelEvaluation.created_by == user.id)
+        | (ModelEvaluation.event_id.in_(my_event_ids) if my_event_ids else False)
+    )
+    if event_id:
+        if event_id not in my_event_ids:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        q = q.filter(ModelEvaluation.event_id == event_id)
+    evals = q.order_by(ModelEvaluation.created_at.desc()).limit(20).all()
     return [
         {
             "id": e.id,
@@ -247,14 +294,23 @@ def run_evaluation(
     user: Profile = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    q = (
+    target_ids = _resolve_owned_event_ids(user, payload.event_id, db)
+    if not target_ids:
+        return {
+            "status": "insufficient_data",
+            "message": "At least 3 labeled faces across 2 or more distinct identities are required for evaluation.",
+            "sample_count": 0,
+        }
+    rows = (
         db.query(FacialEmbedding, DetectedFace)
         .join(DetectedFace, FacialEmbedding.detected_face_id == DetectedFace.id)
-        .filter(DetectedFace.label.is_not(None), DetectedFace.label != "")
+        .filter(
+            FacialEmbedding.event_id.in_(target_ids),
+            DetectedFace.label.is_not(None),
+            DetectedFace.label != "",
+        )
+        .all()
     )
-    if payload.event_id:
-        q = q.filter(FacialEmbedding.event_id == payload.event_id)
-    rows = q.all()
 
     embeddings = [e.embedding_json for e, _ in rows]
     labels = [f.label or "" for _, f in rows]
