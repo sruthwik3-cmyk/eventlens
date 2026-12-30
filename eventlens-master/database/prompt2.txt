@@ -1,0 +1,588 @@
+# EVENTLENS — COMPLETE SYSTEM IMPROVEMENT AND LOophole FIXING MASTER PROMPT
+
+Act as a senior full-stack software architect, AI/ML engineer, computer vision engineer, cybersecurity engineer, database architect and premium SaaS UI/UX designer.
+
+Your task is to inspect, improve and complete the EXISTING EventLens project.
+
+Do not unnecessarily rebuild the application. First inspect the current source code, frontend, backend, database, routes, authentication, existing features and integrations. Preserve working functionality and improve the existing implementation.
+
+The goal is to make EventLens a reliable, secure, privacy-aware and academically meaningful AI-powered event photograph retrieval platform.
+
+**Project Name:** EventLens
+
+**Tagline:** Your Event Memories, One QR Code Away.
+
+---
+
+# PART 1 — CORE PROJECT WORKFLOW
+
+EventLens must follow this exact workflow.
+
+ORGANIZER WORKFLOW:
+
+1. Organizer registers or logs in.
+2. Organizer creates a new event.
+3. Organizer enters event details.
+4. Organizer imports photographs from Google Drive or uploads them directly.
+5. Backend validates photographs.
+6. Face detection and feature extraction begin.
+7. DMML-based facial similarity search becomes available after processing.
+8. EventLens generates a unique event URL and QR code.
+9. Organizer downloads and distributes the QR code.
+10. Organizer manages event access and photographs.
+
+STUDENT WORKFLOW:
+
+1. Student scans the event QR code.
+2. The exact event-specific EventLens page opens.
+3. Student reads event information and privacy notice.
+4. Student provides consent.
+5. Student uploads or captures a selfie.
+6. System validates selfie quality.
+7. Backend extracts facial features.
+8. DMML matching searches only the selected event.
+9. Matching photographs are ranked.
+10. Student previews and downloads permitted photographs.
+11. Temporary selfie data is deleted according to the configured retention policy.
+
+Students must not browse a public catalogue of all events or require a mandatory student account for the basic QR-based search.
+
+# PART 2 — UNIQUE QR CODE AND EVENT ISOLATION
+
+This feature is mandatory.
+
+Every event must automatically receive its own unique event identifier and secure random access token.
+
+Example:
+
+Event A:
+Event Name: Annual Day 2026
+URL: [https://eventlens.com/e/unique-token-a](https://eventlens.com/e/unique-token-a)
+
+Event B:
+Event Name: College Fest 2026
+URL: [https://eventlens.com/e/unique-token-b](https://eventlens.com/e/unique-token-b)
+
+Requirements:
+
+- Generate event tokens securely on the backend.
+- Never hardcode example tokens.
+- Enforce uniqueness in the database.
+- Generate QR codes dynamically from the actual event URL.
+- Store the event-token association in the database.
+- Allow QR download in PNG and PDF.
+- Allow copying the event URL.
+- Allow event activation, deactivation and expiration.
+- Never reuse tokens between events.
+- Do not expose private storage URLs or facial embeddings inside QR codes.
+- Validate every token on the backend.
+- Ensure event-specific photographs and face embeddings cannot cross into another event's search.
+
+The QR code identifies the event; it is not by itself proof of attendance or unrestricted authorization.
+
+# PART 3 — UNAUTHORIZED ACCESS PROTECTION
+
+Problem: Students may forward QR codes to outsiders.
+
+Implement configurable event access controls.
+
+Organizer should be able to select:
+
+1. QR-link access with event-specific restrictions.
+2. Additional event access password.
+3. Institution email verification, when enabled.
+4. Event expiration date.
+5. Event activation/deactivation.
+6. Search and download permissions.
+7. Maximum search attempts or sensible rate limits.
+
+Security requirements:
+
+- Do not trust frontend-only access checks.
+- Validate access permissions on every protected backend endpoint.
+- Prevent unauthorized users from accessing organizer APIs.
+- Use secure authentication and session management.
+- Implement rate limiting on selfie uploads and search endpoints.
+- Validate file types, file sizes and image contents.
+- Protect against malicious file uploads.
+- Avoid exposing internal database identifiers or private storage paths.
+- Use secure signed download URLs with short expiration times.
+- Prevent users from changing event IDs to access another event's data.
+- Add audit logs for important organizer actions.
+- Do not log raw selfies, passwords or facial embeddings.
+
+If an event is inactive or expired, display a professional event-unavailable page.
+
+# PART 4 — FACIAL RECOGNITION RELIABILITY
+
+This is one of the most important technical components.
+
+Use a suitable pretrained face detection and feature extraction model, such as InsightFace or an equivalent supported model.
+
+Do not create fake face matches or random similarity scores.
+
+PHOTO PROCESSING:
+
+1. Read each uploaded photograph.
+2. Validate the image.
+3. Detect every visible face.
+4. Handle multiple faces in a single photograph independently.
+5. Generate a facial embedding for every detected face.
+6. Store each embedding with:
+   - Event ID.
+   - Photograph ID.
+   - Face detection identifier.
+   - Model/version information.
+   - Processing metadata.
+7. Keep the original photograph associated with all detected faces.
+8. Record photographs where no usable face was detected.
+9. Handle unreadable, corrupted and unsupported files.
+
+SELFIE PROCESSING:
+
+1. Accept JPEG, JPG and PNG within a configurable size limit.
+2. Validate image contents.
+3. Check whether a usable face is present.
+4. Handle cases where no face is detected.
+5. Warn about very blurry, dark or low-quality images.
+6. Detect cases with multiple faces in a selfie and request a clearer single-person selfie.
+7. Extract the facial embedding.
+8. Search only the authorized event.
+9. Delete temporary selfie files and embeddings according to the privacy policy.
+
+MATCHING SAFEGUARDS:
+
+- Do not assume a similarity score is a probability.
+- Do not claim 100% recognition accuracy.
+- Calibrate the matching threshold using validation data.
+- Handle false-positive and false-negative matches.
+- Display the strongest matches first.
+- Avoid displaying results below the validated acceptance threshold.
+- Allow students to report incorrect matches.
+- Record aggregate matching metrics without retaining unnecessary biometric information.
+
+If the system cannot confidently match a face, show a clear message and allow a new selfie rather than inventing results.
+
+# PART 5 — ADVANCED DMML IMPLEMENTATION
+
+Implement genuine Data Mining and Machine Learning components.
+
+A. Facial Embedding Extraction
+
+Use a pretrained deep-learning model for facial feature extraction. Clearly distinguish this deep-learning component from the DMML search algorithms.
+
+B. Cosine Similarity
+
+Calculate similarity between the uploaded selfie embedding and event-specific stored embeddings.
+
+C. K-Nearest Neighbors
+
+Implement KNN-based nearest-neighbor retrieval.
+
+D. Brute-force Baseline
+
+Implement a baseline similarity-search approach so that KNN performance can be compared fairly.
+
+E. K-Means Clustering
+
+Use K-Means for exploratory clustering and analysis of facial embedding distributions.
+
+Do not assume every cluster represents one real person. Do not use K-Means as a substitute for validated identity matching.
+
+F. Model Evaluation
+
+Calculate and report:
+
+- Precision.
+- Recall.
+- F1-score.
+- Confusion matrix.
+- False acceptance rate.
+- False rejection rate.
+- Search latency.
+- Matching performance across gallery sizes.
+
+Use a properly labeled and consented validation dataset.
+
+Separate training, validation and testing data appropriately. Avoid data leakage.
+
+G. Threshold Evaluation
+
+Test different similarity thresholds and show their effects on precision and recall.
+
+H. Search Comparison
+
+Compare:
+
+- Brute-force similarity search.
+- KNN search.
+- Search time.
+- Retrieval quality.
+- Memory usage where measurable.
+
+Provide actual experimental results. Never invent performance improvements.
+
+# PART 6 — INTELLIGENT PHOTO QUALITY AND DUPLICATE DETECTION
+
+Implement additional useful features.
+
+A. Photo quality assessment:
+
+- Identify blurry images.
+- Identify very low-resolution images.
+- Identify unreadable or corrupted images.
+- Provide processing warnings.
+- Allow organizers to review rejected photographs.
+
+B. Duplicate detection:
+
+- Use cryptographic hashing for exact duplicate files.
+- Use perceptual hashing for visually similar images.
+- Allow organizers to review near-duplicate photographs.
+- Do not automatically delete potentially different photographs without organizer approval.
+
+C. Result organization:
+
+- Rank photographs by validated similarity.
+- Avoid repetitive results where appropriate.
+- Keep the original photograph accessible.
+- Allow individual and ZIP downloads according to event permissions.
+
+# PART 7 — BIOMETRIC PRIVACY AND DATA PROTECTION
+
+Treat selfies and facial embeddings as sensitive biometric information.
+
+Implement:
+
+1. Clear consent before selfie processing.
+2. Explain what data is processed and why.
+3. Use private storage buckets.
+4. Never expose facial embeddings to frontend clients.
+5. Use backend authorization for all biometric operations.
+6. Encrypt data in transit and use appropriate encryption at rest.
+7. Delete temporary selfie files after processing.
+8. Avoid storing unnecessary selfie copies.
+9. Provide an organizer-controlled event deletion process.
+10. Delete associated embeddings when photographs or events are deleted.
+11. Define and enforce configurable retention periods.
+12. Provide a clear privacy policy and data deletion explanation.
+13. Maintain secure access and audit logs.
+
+Do not promise that embeddings are anonymous or impossible to reverse.
+
+Do not retain biometric information indefinitely.
+
+Provide a proper cleanup process for failed and abandoned processing jobs.
+
+# PART 8 — GOOGLE DRIVE IMPORT RELIABILITY
+
+Organizers must have two photo import options.
+
+OPTION A: GOOGLE DRIVE
+
+- Implement Google OAuth 2.0.
+- Request only the necessary permissions.
+- Let organizers select authorized folders.
+- Retrieve accessible image files through the Drive API.
+- Validate imported photographs.
+- Handle private folders and revoked permissions.
+- Handle expired OAuth tokens.
+- Show import progress.
+- Show individual import failures.
+- Support retrying failed imports.
+- Avoid importing duplicate files unnecessarily.
+- Store relevant import metadata.
+
+A pasted private Drive URL alone must not be treated as authorization.
+
+OPTION B: DIRECT UPLOAD
+
+- Multiple image uploads.
+- Drag-and-drop interface.
+- File type validation.
+- File size validation.
+- Upload progress.
+- Retry failed uploads.
+- Clear error messages.
+
+Both import methods must use the same downstream processing pipeline.
+
+# PART 9 — LARGE GALLERY PERFORMANCE
+
+EventLens must work efficiently when organizers upload hundreds or thousands of photographs.
+
+Implement:
+
+- Background processing jobs.
+- Batch-based image processing.
+- Configurable concurrency.
+- Processing status tracking.
+- Retry failed jobs safely.
+- Avoid processing the same image multiple times.
+- Database indexing.
+- Event-specific embedding filtering.
+- KNN indexing where appropriate.
+- Paginated search results.
+- Lazy-loaded photographs.
+- Thumbnail generation.
+- Efficient ZIP generation.
+- Resource monitoring.
+
+Do not block normal API requests while processing large galleries.
+
+Display genuine processing status from backend jobs.
+
+If a processing task fails, allow the organizer to retry it without reprocessing every successful photograph.
+
+Design for large galleries, but benchmark actual performance rather than claiming unlimited scalability.
+
+# PART 10 — DATABASE AND BACKEND SECURITY
+
+Inspect and improve the existing database schema.
+
+Ensure appropriate relationships and constraints for:
+
+- Users and organizer profiles.
+- Events.
+- Event access tokens.
+- Event permissions.
+- Photographs.
+- Detected faces.
+- Facial embeddings.
+- Processing jobs.
+- Google Drive connections.
+- Google Drive imports.
+- Face searches.
+- Search results.
+- Model evaluations.
+- Audit logs.
+- Notifications.
+
+Requirements:
+
+- Foreign key constraints.
+- Unique token constraints.
+- Appropriate indexes.
+- Event-level data isolation.
+- Secure database access.
+- Transaction-safe operations where necessary.
+- Proper cascading deletion.
+- No public access to biometric records.
+- No direct database access from untrusted clients.
+
+Use the existing database architecture where possible. Do not introduce unnecessary database technologies.
+
+# PART 11 — PREMIUM USER EXPERIENCE
+
+Preserve and improve the existing premium EventLens design.
+
+Use:
+
+- Modern dark charcoal and midnight theme.
+- Violet and blue accents.
+- Professional typography.
+- Consistent spacing.
+- Smooth animations.
+- Responsive mobile design.
+- Elegant photo galleries.
+- Accessible controls.
+- Clear empty, loading, success and error states.
+
+ORGANIZER DASHBOARD:
+
+- Event overview.
+- Create event.
+- Google Drive import.
+- Direct photo upload.
+- Face processing status.
+- QR management.
+- Event analytics.
+- Privacy settings.
+- Event deletion.
+
+STUDENT EXPERIENCE:
+
+- QR opens the exact event page.
+- Clear event details.
+- Privacy and consent explanation.
+- Easy selfie upload/capture.
+- Selfie quality validation.
+- Search progress.
+- Ranked matching results.
+- Photo preview.
+- Individual download.
+- ZIP download.
+- Clear no-match and retry states.
+
+Do not add public Explore Events or mandatory Student Login.
+
+# PART 12 — ERROR HANDLING
+
+Handle all of the following gracefully:
+
+- Invalid QR token.
+- Expired event.
+- Deactivated event.
+- Unauthorized access.
+- No photographs uploaded.
+- Google Drive authorization failure.
+- Google Drive folder inaccessible.
+- Unsupported image format.
+- Corrupted photograph.
+- No face detected.
+- Multiple faces in selfie.
+- Blurry selfie.
+- Face matching failure.
+- No matching photographs.
+- Network interruption.
+- Processing job failure.
+- Storage failure.
+- ZIP generation failure.
+- Database connection failure.
+
+Every error should have a clear explanation and a useful next action.
+
+# PART 13 — TESTING AND VALIDATION
+
+Do not consider the project complete merely because the frontend looks attractive.
+
+Implement and run:
+
+A. Authentication tests:
+
+- Organizer registration.
+- Organizer login.
+- Invalid login.
+- Unauthorized dashboard access.
+
+B. Event tests:
+
+- Create two different events.
+- Verify different unique tokens.
+- Verify different QR codes.
+- Verify correct event routing.
+
+C. Isolation tests:
+
+- Create Event A and Event B.
+- Upload different photographs to both.
+- Search Event A.
+- Confirm Event B photographs never appear.
+- Attempt unauthorized event access.
+- Confirm backend rejects it.
+
+D. Face matching tests:
+
+- Single-face photographs.
+- Multiple-face photographs.
+- Low-quality selfies.
+- No-face selfies.
+- Similar-looking subjects.
+- Incorrect matches.
+- No-match cases.
+
+E. Privacy tests:
+
+- Confirm embeddings are not exposed publicly.
+- Confirm temporary selfie deletion.
+- Confirm event deletion removes associated biometric data.
+- Confirm unauthorized download attempts are rejected.
+
+F. Performance tests:
+
+- Test with increasing gallery sizes.
+- Measure processing time.
+- Measure search latency.
+- Compare brute-force and KNN search.
+- Record memory consumption where possible.
+
+G. Integration tests:
+
+- Google Drive import.
+- Direct upload.
+- QR scanning on mobile.
+- Photo downloads.
+- Event expiration and deactivation.
+
+Provide a test report showing:
+
+- Passed tests.
+- Failed tests.
+- Known limitations.
+- Features requiring API keys.
+- Features not yet implemented.
+- Actual measured performance.
+
+Never mark an untested feature as completed.
+
+# PART 14 — IMPLEMENTATION PLAN
+
+Work in the following order:
+
+Phase 1: Inspect existing project and architecture.
+
+Phase 2: Fix authentication and authorization.
+
+Phase 3: Fix event tokens, QR generation and event routing.
+
+Phase 4: Implement event isolation and access control.
+
+Phase 5: Improve Google Drive and direct upload.
+
+Phase 6: Improve face detection and embedding extraction.
+
+Phase 7: Implement DMML search and evaluation.
+
+Phase 8: Implement photo quality and duplicate detection.
+
+Phase 9: Implement biometric privacy and deletion.
+
+Phase 10: Optimize gallery processing and performance.
+
+Phase 11: Improve premium frontend experience.
+
+Phase 12: Run security, integration and performance tests.
+
+Phase 13: Fix discovered issues and produce final documentation.
+
+After each phase:
+
+- Explain what was changed.
+- Identify modified files.
+- Run relevant tests.
+- Fix errors before proceeding.
+- Preserve already working features.
+
+If an external API key is unavailable, clearly explain what is required and continue implementing all independent functionality.
+
+Do not replace real integrations with mock data.
+
+# FINAL ACCEPTANCE CRITERIA
+
+EventLens is ready for demonstration only when the following workflow works:
+
+ORGANIZER LOGIN
+→ CREATE EVENT
+→ IMPORT OR UPLOAD PHOTOS
+→ VALIDATE PHOTOS
+→ DETECT MULTIPLE FACES
+→ EXTRACT EMBEDDINGS
+→ RUN DMML PROCESSING
+→ GENERATE UNIQUE EVENT URL
+→ GENERATE UNIQUE QR CODE
+→ SHARE QR CODE
+
+STUDENT SCANS QR
+→ CORRECT EVENT PAGE OPENS
+→ CONSENT
+→ SELFIE QUALITY CHECK
+→ FACE FEATURE EXTRACTION
+→ EVENT-ISOLATED DMML SEARCH
+→ RANKED MATCHING PHOTOGRAPHS
+→ PREVIEW AND DOWNLOAD
+
+The final project must be secure, functional, measurable, responsive and suitable for a CSE academic demonstration.
+
+Do not sacrifice real functionality for visual appearance. Do not fake AI results, processing status, analytics, accuracy or security.
+
+First inspect the existing project and provide a short implementation plan. Then execute the phases systematically.

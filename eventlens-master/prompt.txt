@@ -1,0 +1,1220 @@
+# MASTER DEVELOPMENT PROMPT — EVENTLENS
+## AI-POWERED EVENT PHOTO GALLERY WITH FACE RECOGNITION AND DMML
+
+Act as a senior full-stack software architect, UI/UX designer, React developer, Python backend developer, database engineer, AI/ML engineer, computer vision engineer and cybersecurity specialist.
+
+Your task is to design and develop a complete, professional, production-style full-stack web application named:
+
+# EVENTLENS
+### Your Memories, Found in Seconds.
+
+Build a premium, modern, responsive and fully functional web application that allows students, event attendees and authorized users to find their photographs from thousands of event photographs by scanning a unique event QR code and uploading a selfie.
+
+The application must integrate real Face Detection, Face Recognition and Data Mining and Machine Learning (DMML) algorithms.
+
+IMPORTANT:
+- Do not create only a frontend prototype.
+- Do not use fake data for actual functionality.
+- Do not create buttons that do nothing.
+- Do not simulate facial recognition.
+- Do not hardcode matching scores.
+- Implement real backend APIs, database operations, image processing and DMML algorithms.
+- Every major feature must work.
+- Use clean, scalable and maintainable architecture.
+
+---
+
+# 1. PROJECT OVERVIEW
+
+EventLens is a web-based event photography management and facial recognition platform.
+
+The main problem it solves:
+
+During college fests, cultural events, farewell parties, weddings and other functions, photographers capture hundreds or thousands of photographs.
+
+Attendees find it difficult to manually search through all these photographs to find pictures in which they appear.
+
+EventLens solves this problem through facial recognition.
+
+The platform works as follows:
+
+1. Admin creates an event.
+2. Admin imports photographs using Google Drive integration or direct upload.
+3. The backend processes photographs using face detection.
+4. Facial embeddings are extracted and stored securely.
+5. The admin generates a unique QR code for the event.
+6. Customers scan the QR code.
+7. The event page opens automatically.
+8. Customers upload their selfies.
+9. DMML algorithms compare facial embeddings.
+10. Matching photographs are displayed.
+11. Customers can view and download their photographs.
+
+Example:
+
+A college conducts an annual fest with 2,000 photographs.
+
+A student scans the event QR code, uploads a selfie and receives all photographs in which their face is detected and sufficiently matches.
+
+---
+
+# 2. USER ROLES
+
+Create one unified web application with two separate role-based portals.
+
+A. ADMIN / EVENT ORGANIZER
+
+B. CUSTOMER / STUDENT / EVENT ATTENDEE
+
+The homepage must clearly provide access to both portals.
+
+Use role-based authentication and authorization.
+
+Admin users must not be able to access customer-only features unnecessarily, and customers must never access administrative functionality.
+
+---
+
+# 3. PREMIUM UI/UX DESIGN
+
+Design a visually impressive commercial-quality SaaS website.
+
+The design should look like a professional photography platform, not a basic college project template.
+
+Design references:
+- Modern SaaS platforms.
+- Premium photography websites.
+- AI-powered dashboards.
+- Modern editorial photography galleries.
+
+Technology:
+- React.js
+- TypeScript
+- Tailwind CSS
+- Framer Motion
+- Lucide React icons
+- React Router
+- Axios
+
+Design requirements:
+
+- Premium typography.
+- Beautiful whitespace.
+- Modern navigation.
+- Elegant cards.
+- Smooth animations.
+- Subtle gradients.
+- Professional image layouts.
+- Beautiful hover effects.
+- Responsive mobile layouts.
+- Dark and light theme support.
+- Consistent design system.
+- Attractive loading screens.
+- Skeleton loaders.
+- Toast notifications.
+- Clear empty states.
+- Professional error messages.
+
+Avoid excessive gradients, unnecessary animations, oversized elements and clutter.
+
+Use high-quality photography as visual content.
+
+The complete website must work on desktops, laptops, tablets and mobile devices.
+
+---
+
+# 4. LANDING PAGE
+
+Create a beautiful public landing page.
+
+Navigation:
+
+- EventLens Logo.
+- Home.
+- Explore Events.
+- How It Works.
+- About.
+- Contact.
+- Student Login.
+- Organizer Login.
+
+Hero section:
+
+Heading:
+
+"Your Event Memories, Just One Selfie Away."
+
+Subtitle:
+
+"Thousands of event photographs. One simple selfie. Discover every moment you were part of."
+
+Primary button:
+
+"Find My Photos"
+
+Secondary button:
+
+"Explore Events"
+
+Include:
+
+- Premium photography hero section.
+- Face-search demonstration.
+- How It Works section.
+- Features section.
+- Why EventLens section.
+- Supported event types.
+- Testimonials section with clearly identified sample content.
+- Footer with privacy policy, terms and contact details.
+
+Include a visible explanation of how QR-based event access works.
+
+---
+
+# 5. ADMIN AUTHENTICATION
+
+Create a separate organizer login and registration experience.
+
+Admin registration fields:
+
+- Full Name.
+- Email.
+- Password.
+- Confirm Password.
+- Organization / College Name.
+
+Admin login:
+
+- Email.
+- Password.
+- Forgot Password.
+- Login button.
+
+Use secure authentication.
+
+For initial development, create a controlled admin account setup process.
+
+Never allow public users to register themselves as administrators without authorization.
+
+---
+
+# 6. ADMIN DASHBOARD
+
+Create a professional admin dashboard.
+
+Sidebar:
+
+1. Dashboard.
+2. Create Event.
+3. Manage Events.
+4. Google Drive Import.
+5. Photo Gallery.
+6. QR Code Management.
+7. Face Processing.
+8. DMML Analytics.
+9. User Management.
+10. Settings.
+11. Logout.
+
+Dashboard statistics:
+
+- Total Events.
+- Total Photographs.
+- Total Detected Faces.
+- Total Registered Customers.
+- Total Face Searches.
+- Successfully Processed Photographs.
+
+Show:
+
+- Recent Events.
+- Recent Uploads.
+- Processing Status.
+- Recent Searches.
+- Event Activity.
+- Analytics charts.
+
+All statistics must come from the real database.
+
+---
+
+# 7. EVENT CREATION AND MANAGEMENT
+
+Admin should be able to create an event.
+
+Event creation form:
+
+- Event Name.
+- Event Description.
+- Event Date.
+- Event Location.
+- Event Category.
+- Event Cover Image.
+- Event Start Date.
+- Event End Date.
+- Event Access Type.
+- Event Visibility.
+
+Example:
+
+Event Name: MLRIT Annual Fest 2027
+
+Description: Annual cultural and technical festival.
+
+Location: MLR Institute of Technology.
+
+Category: College Fest.
+
+After creation, generate a unique, permanent event identifier.
+
+Example:
+
+EVT-2027-001
+
+Use a secure, collision-resistant identifier in production rather than relying only on sequential IDs.
+
+Admin should be able to:
+
+- Create events.
+- Edit events.
+- Delete events.
+- Activate and deactivate events.
+- Publish events.
+- View event details.
+- View event galleries.
+- Manage event QR codes.
+- View event analytics.
+
+Use proper validation.
+
+---
+
+# 8. GOOGLE DRIVE INTEGRATION — IMPORTANT
+
+The admin should be able to import event photographs from Google Drive.
+
+Create a dedicated Google Drive Import page.
+
+The admin workflow:
+
+1. Admin selects an event.
+2. Admin clicks Connect Google Drive.
+3. Authenticate using Google OAuth.
+4. Request only the necessary Google Drive permissions.
+5. Allow the admin to select an authorized Drive folder.
+6. Display the folder contents.
+7. Allow the admin to select photographs or import the entire folder.
+8. Start importing photographs.
+9. Display import progress.
+10. Process imported photographs using the face-processing engine.
+
+Example Drive folder:
+
+MLRIT Annual Fest 2027
+- Stage Performances
+- Cultural Activities
+- Group Photographs
+- Other Event Photographs
+
+Support common image formats:
+
+- JPG.
+- JPEG.
+- PNG.
+- WebP.
+
+Important technical requirements:
+
+- Use Google Drive API.
+- Use OAuth 2.0.
+- Never request unnecessary Drive access.
+- Do not rely on publicly accessible Drive links.
+- Download or stream authorized image files through the backend.
+- Store imported photographs securely in the application's image storage.
+- Store Drive file IDs and import metadata.
+- Handle duplicate imports.
+- Handle expired OAuth tokens.
+- Handle unsupported files.
+- Handle inaccessible files.
+- Provide retry functionality.
+
+If an admin pastes a Drive folder URL, validate it and guide them through authorized folder selection.
+
+Do not assume that pasting a URL alone provides permission to read private Drive files.
+
+Also provide direct computer upload as an alternative.
+
+Support:
+- Multiple image selection.
+- Drag and drop.
+- ZIP image uploads.
+- Upload progress.
+- Upload cancellation.
+- File validation.
+- Upload error reporting.
+
+Use background jobs for large imports.
+
+---
+
+# 9. AUTOMATIC FACE DETECTION AND FEATURE EXTRACTION
+
+This is one of the core features.
+
+Use Python and a suitable pretrained face recognition model such as InsightFace.
+
+Use OpenCV for image processing.
+
+Processing workflow:
+
+1. Receive photograph.
+2. Validate image.
+3. Decode the image.
+4. Detect all visible faces.
+5. Extract facial bounding boxes.
+6. Extract facial embeddings.
+7. Associate each embedding with its photograph and event.
+8. Store processing information in PostgreSQL.
+9. Mark processing status.
+
+Handle:
+
+- Multiple faces.
+- No detected faces.
+- Blurry photographs.
+- Very small faces.
+- Poor lighting.
+- Duplicate photographs.
+- Invalid image files.
+- Processing failures.
+
+Do not assume every detected face can be recognized accurately.
+
+Use the same model and preprocessing pipeline for both event photographs and customer selfies.
+
+Store the model name and version.
+
+Process photographs asynchronously.
+
+Display real processing progress in the admin dashboard.
+
+---
+
+# 10. AUTOMATIC EVENT QR CODE GENERATION — VERY IMPORTANT
+
+Each event must have its own unique QR code.
+
+The QR code must be generated automatically by the website.
+
+Example:
+
+Event:
+
+MLRIT Annual Fest 2027
+
+Unique event route:
+
+https://eventlens.com/e/unique-event-token
+
+The backend must generate the unique event URL using the actual event record.
+
+Use:
+
+- Python qrcode library.
+- FastAPI.
+- PostgreSQL.
+
+QR generation workflow:
+
+1. Admin creates an event.
+2. Event is saved in the database.
+3. Backend generates a unique, unguessable event access token.
+4. Backend creates a permanent event URL.
+5. Convert the URL into a QR code.
+6. Save the QR code or generate it on demand.
+7. Display it in the admin dashboard.
+
+Admin QR Code Management page:
+
+- Generate QR Code.
+- Preview QR Code.
+- Download QR Code as PNG.
+- Download QR Code as PDF.
+- Copy Event URL.
+- Regenerate QR Code.
+- Activate QR Code.
+- Deactivate QR Code.
+
+The QR code must point to the actual deployed EventLens website.
+
+Do not generate a QR code containing hardcoded URLs or local development addresses.
+
+The QR code should remain valid when the website is updated, as long as the event route and domain remain stable.
+
+The QR code must NOT contain photographs, facial embeddings or private data.
+
+It should only contain the unique event URL.
+
+When customers scan the QR code:
+
+- Open the correct event page.
+- Display the event name.
+- Display the event cover image.
+- Display event information.
+- Show Find My Photos button.
+- Check whether the event is active.
+- Check event access permissions.
+
+If an event is deactivated, display an appropriate message.
+
+---
+
+# 11. CUSTOMER AUTHENTICATION AND EVENT ACCESS
+
+Customers should have a simple experience.
+
+Allow event access through QR code.
+
+Customer options:
+
+- Register.
+- Login.
+- Verify through email or OTP where configured.
+- Access public event information.
+- Participate in authorized event photo searches.
+
+For private events, require appropriate authorization.
+
+Do not expose the entire private photo gallery just because someone scans a QR code.
+
+Implement secure event-level access permissions.
+
+---
+
+# 12. CUSTOMER DASHBOARD
+
+Create a premium customer dashboard.
+
+Navigation:
+
+- Home.
+- Explore Events.
+- My Searches.
+- My Photos.
+- Profile.
+- Privacy Settings.
+- Logout.
+
+Customer dashboard should show:
+
+- Recently accessed events.
+- Previous searches.
+- Matching photo collections.
+- Available events.
+- Search history.
+
+Keep the interface simple.
+
+The main customer action must be:
+
+"Find My Photos"
+
+---
+
+# 13. CUSTOMER QR SCANNING WORKFLOW
+
+Implement a QR-scanning feature.
+
+Support two methods:
+
+A. Scan QR using the mobile camera.
+
+B. Open the QR URL directly.
+
+Also optionally provide an in-website QR scanner using browser camera permissions.
+
+After scanning:
+
+1. Extract the event URL.
+2. Open the corresponding event route.
+3. Fetch event details through the backend.
+4. Validate event status.
+5. Verify permissions.
+6. Display the event page.
+
+Do not require customers to manually type event IDs.
+
+---
+
+# 14. CUSTOMER SELFIE UPLOAD AND FACE SEARCH
+
+This is the most important customer functionality.
+
+Event page:
+
+Display:
+
+- Event name.
+- Event cover image.
+- Event details.
+- Find My Photos button.
+
+When the customer clicks Find My Photos:
+
+Show an attractive selfie upload interface.
+
+Support:
+
+- Upload from device.
+- Capture using camera where browser permissions allow.
+- Preview selfie.
+- Replace selfie.
+- Remove selfie.
+- Upload validation.
+
+Display clear instructions:
+
+"Upload a clear front-facing photograph with your face visible."
+
+After upload:
+
+1. Send selfie securely to backend.
+2. Validate image.
+3. Detect face.
+4. Check whether a usable face is present.
+5. Extract facial embedding.
+6. Retrieve only embeddings belonging to the selected event and authorized gallery.
+7. Apply DMML matching.
+8. Rank matching photographs.
+9. Return results.
+10. Delete temporary selfie data according to the retention policy.
+
+If multiple faces are detected in the selfie, ask the customer to upload an individual selfie.
+
+If no face is detected, explain the problem and request another image.
+
+Show actual search progress.
+
+Do not display fabricated progress or fabricated matching results.
+
+---
+
+# 15. DMML INTEGRATION — ACADEMIC CORE
+
+The application must genuinely demonstrate Data Mining and Machine Learning.
+
+Use:
+
+- Python.
+- NumPy.
+- Pandas.
+- Scikit-learn.
+- InsightFace.
+- PostgreSQL.
+- pgvector where appropriate.
+
+Implement the following techniques.
+
+## A. K-Nearest Neighbors (KNN)
+
+Purpose:
+
+Find facial embeddings closest to the uploaded selfie embedding.
+
+Workflow:
+
+1. Generate the selfie embedding.
+2. Retrieve embeddings from the selected event.
+3. Normalize embeddings consistently.
+4. Apply nearest-neighbor search.
+5. Retrieve the closest facial matches.
+6. Map matched faces to their original photographs.
+7. Rank photographs by similarity.
+
+Make K configurable.
+
+Use an appropriate distance metric.
+
+For larger datasets, use an efficient indexed vector-search implementation rather than loading every embedding into memory for every search.
+
+## B. Cosine Similarity
+
+Purpose:
+
+Measure the similarity between two facial embeddings.
+
+Use:
+
+Cosine Similarity = (A · B) / (||A|| × ||B||)
+
+Implement the calculation in Python.
+
+Use a configurable matching threshold.
+
+Calibrate the threshold using validation data.
+
+Do not treat similarity scores as guaranteed recognition probabilities.
+
+Display understandable match scores to users only when appropriate.
+
+## C. K-Means Clustering
+
+Purpose:
+
+Group similar facial embeddings for exploratory analysis.
+
+Implement:
+
+- K-Means clustering.
+- Cluster statistics.
+- Cluster visualization.
+- Cluster-size analysis.
+- Clustering evaluation.
+
+Use this technique primarily for DMML analysis and demonstration.
+
+Do not automatically assume that all faces in one cluster belong to the same individual.
+
+## D. DMML Analytics Dashboard
+
+Create a separate admin section named:
+
+"DMML Analytics"
+
+Display:
+
+- Total facial embeddings.
+- Total detected faces.
+- Number of clusters.
+- Average processing time.
+- KNN search performance.
+- Similarity score distribution.
+- Cluster distribution.
+- Processing success rate.
+- Search statistics.
+
+Use actual database data.
+
+## E. MODEL EVALUATION
+
+Implement an evaluation module using a consent-based, labeled validation dataset.
+
+Calculate:
+
+- Precision.
+- Recall.
+- F1-score.
+- Confusion Matrix.
+- False Match Rate.
+- False Non-Match Rate.
+- Search latency.
+
+Show evaluation results through charts and tables.
+
+Do not invent or hardcode model accuracy.
+
+Clearly distinguish experimental validation results from live user searches.
+
+## F. ACADEMIC EXPLANATION
+
+Add a DMML Documentation page for faculty demonstrations.
+
+Explain:
+
+1. What is facial embedding?
+2. What is KNN?
+3. What is Cosine Similarity?
+4. What is K-Means?
+5. How are the algorithms integrated?
+6. How is the model evaluated?
+7. What are the limitations?
+
+Clearly state that the pretrained facial model uses deep learning for feature extraction, while KNN, Cosine Similarity, K-Means and evaluation form the project's DMML implementation.
+
+---
+
+# 16. MATCHING PHOTOGRAPH GALLERY
+
+After successful face search, display matching photographs.
+
+Create a premium photo gallery.
+
+Features:
+
+- Masonry grid.
+- Responsive grid.
+- Image preview.
+- Full-screen lightbox.
+- Previous and next navigation.
+- Download individual photos.
+- Download all matching photos as ZIP.
+- Pagination or infinite scrolling.
+- Sorting by relevance.
+- Event information.
+
+Each result should be linked to its original photograph.
+
+If a photograph contains multiple people, show it only when the searched face is sufficiently matched.
+
+Avoid duplicate photographs in the results.
+
+Do not show other users' private search information.
+
+---
+
+# 17. REAL-TIME FEATURES
+
+Implement actual real-time updates.
+
+Admin:
+
+- Upload progress.
+- Google Drive import progress.
+- Face processing status.
+- Processing completion notifications.
+- Processing error notifications.
+- Live dashboard statistics.
+
+Customer:
+
+- Face search status.
+- Search completion notification.
+- New photograph availability.
+- Download status.
+
+Use Supabase Realtime or WebSockets where appropriate.
+
+Do not simulate these functionalities.
+
+---
+
+# 18. DATABASE DESIGN
+
+Use PostgreSQL.
+
+Create proper relational tables:
+
+1. profiles
+2. organizations
+3. events
+4. event_members
+5. event_access_tokens
+6. photographs
+7. detected_faces
+8. facial_embeddings
+9. face_searches
+10. face_search_results
+11. processing_jobs
+12. google_drive_connections
+13. google_drive_imports
+14. model_evaluations
+15. notifications
+
+Important relationships:
+
+- One admin can manage multiple events.
+- One event can contain multiple photographs.
+- One photograph can contain multiple detected faces.
+- One detected face can have one facial embedding.
+- One customer can perform multiple searches.
+- One search can return multiple matching photographs.
+
+Use:
+
+- Foreign keys.
+- Unique constraints.
+- Database indexes.
+- Proper timestamps.
+- Secure access policies.
+- Database migrations.
+
+Never expose raw facial embeddings through public APIs.
+
+---
+
+# 19. IMAGE STORAGE AND SECURITY
+
+Use Supabase Storage or an appropriate private cloud image-storage provider.
+
+Requirements:
+
+- Private image buckets.
+- Authorized image access.
+- Signed URLs.
+- Secure upload.
+- Secure download.
+- File validation.
+- File-size restrictions.
+- Duplicate detection.
+- Safe image processing.
+
+Do not make all event photographs publicly accessible by default.
+
+Do not store passwords in plain text.
+
+Never expose API keys in frontend source code.
+
+Use environment variables.
+
+Implement:
+
+- Authentication.
+- Authorization.
+- Rate limiting.
+- CORS configuration.
+- Input validation.
+- Error handling.
+- Secure session management.
+- Protection against unauthorized event access.
+
+Facial embeddings and selfies are sensitive biometric data.
+
+Implement:
+
+- Explicit consent before facial processing.
+- Clear privacy notice.
+- Restricted access to facial information.
+- Selfie deletion.
+- Facial embedding deletion.
+- Search history deletion.
+- Appropriate data retention.
+- Separate consent before using any data for model training.
+
+---
+
+# 20. TECHNOLOGY STACK
+
+Frontend:
+- React.js.
+- TypeScript.
+- Vite.
+- Tailwind CSS.
+- Framer Motion.
+- Axios.
+- React Router.
+- Lucide React.
+
+Backend:
+- Python.
+- FastAPI.
+- Uvicorn.
+- REST APIs.
+- Background workers.
+
+Face Recognition:
+- InsightFace.
+- OpenCV.
+- NumPy.
+
+DMML:
+- Scikit-learn.
+- KNN.
+- Cosine Similarity.
+- K-Means.
+- Pandas.
+- Evaluation metrics.
+
+Database:
+- PostgreSQL.
+- pgvector.
+
+Authentication:
+- Supabase Auth.
+
+Image Storage:
+- Supabase Storage.
+
+External Integration:
+- Google Drive API.
+- Google OAuth 2.0.
+
+QR Code:
+- Python qrcode library.
+
+Deployment:
+- Vercel for frontend.
+- Render or suitable Python hosting for backend.
+- Supabase for PostgreSQL and storage.
+
+Use supported, compatible dependency versions.
+
+Check licensing and deployment requirements for the selected face recognition model before integrating it.
+
+---
+
+# 21. BACKEND API STRUCTURE
+
+Create well-organized REST APIs.
+
+Authentication:
+
+POST /auth/register
+POST /auth/login
+GET /auth/profile
+
+Events:
+
+POST /events
+GET /events
+GET /events/{event_id}
+PUT /events/{event_id}
+DELETE /events/{event_id}
+
+Google Drive:
+
+GET /google-drive/connect
+GET /google-drive/callback
+GET /google-drive/folders
+POST /google-drive/import
+
+Photographs:
+
+POST /events/{event_id}/photos/upload
+GET /events/{event_id}/photos
+DELETE /photos/{photo_id}
+
+Face Processing:
+
+POST /photos/{photo_id}/process
+GET /processing/{job_id}
+
+QR Management:
+
+POST /events/{event_id}/qr
+GET /events/{event_id}/qr
+GET /events/{event_id}/qr/download
+PATCH /events/{event_id}/qr/status
+
+Customer Event Access:
+
+GET /e/{event_token}
+
+Face Search:
+
+POST /face-search
+GET /face-search/{search_id}
+GET /face-search/{search_id}/results
+
+DMML:
+
+GET /dmml/analytics
+GET /dmml/clusters
+GET /dmml/evaluation
+POST /dmml/evaluation/run
+
+Downloads:
+
+GET /photos/{photo_id}/download
+POST /face-search/{search_id}/download-zip
+
+Implement proper request validation, response schemas and authorization.
+
+Document APIs using FastAPI Swagger documentation.
+
+---
+
+# 22. PROJECT DIRECTORY STRUCTURE
+
+Use a clean structure.
+
+eventlens/
+│
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── layouts/
+│   │   ├── hooks/
+│   │   ├── services/
+│   │   ├── context/
+│   │   ├── types/
+│   │   ├── assets/
+│   │   └── App.tsx
+│   │
+│   └── package.json
+│
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   ├── core/
+│   │   ├── models/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   ├── database/
+│   │   ├── workers/
+│   │   ├── dmml/
+│   │   │   ├── face_detection.py
+│   │   │   ├── feature_extraction.py
+│   │   │   ├── knn_search.py
+│   │   │   ├── cosine_similarity.py
+│   │   │   ├── kmeans_clustering.py
+│   │   │   └── evaluation.py
+│   │   └── main.py
+│   │
+│   └── requirements.txt
+│
+├── database/
+│   ├── schema.sql
+│   └── migrations/
+│
+├── docs/
+│   ├── architecture.md
+│   ├── dmml_implementation.md
+│   ├── api_documentation.md
+│   └── setup_guide.md
+│
+├── .env.example
+└── README.md
+
+---
+
+# 23. TESTING
+
+Test all major features.
+
+Admin:
+
+- Admin registration.
+- Admin login.
+- Event creation.
+- Event editing.
+- Google Drive authorization.
+- Google Drive imports.
+- Direct photograph upload.
+- QR code generation.
+- QR code download.
+- Face processing.
+- Dashboard statistics.
+
+Customer:
+
+- Event QR scanning.
+- Event page opening.
+- Customer authentication.
+- Selfie upload.
+- Face detection.
+- Face recognition.
+- KNN matching.
+- Cosine Similarity.
+- Matching gallery.
+- Photograph downloads.
+- ZIP downloads.
+
+DMML:
+
+- KNN correctness.
+- Cosine Similarity calculations.
+- K-Means execution.
+- Evaluation metrics.
+- Clustering visualization.
+
+Security:
+
+- Unauthorized access.
+- Invalid QR tokens.
+- Expired event access.
+- Invalid image uploads.
+- Unauthorized photograph downloads.
+- Facial data access restrictions.
+
+---
+
+# 24. DEVELOPMENT INSTRUCTIONS
+
+Follow these development phases.
+
+PHASE 1:
+Inspect the working directory and create the project structure.
+
+PHASE 2:
+Create the database schema, relationships and authentication.
+
+PHASE 3:
+Build the premium frontend landing page and authentication pages.
+
+PHASE 4:
+Build Admin Dashboard and Customer Dashboard.
+
+PHASE 5:
+Implement event creation and management.
+
+PHASE 6:
+Implement Google Drive OAuth and folder import.
+
+PHASE 7:
+Implement direct photograph upload and secure image storage.
+
+PHASE 8:
+Implement face detection and facial embedding extraction.
+
+PHASE 9:
+Implement KNN, Cosine Similarity and K-Means.
+
+PHASE 10:
+Implement automatic QR code generation and event routing.
+
+PHASE 11:
+Implement customer QR access and selfie-based photo search.
+
+PHASE 12:
+Implement matching photo gallery and downloads.
+
+PHASE 13:
+Implement DMML analytics and evaluation.
+
+PHASE 14:
+Implement real-time functionality and notifications.
+
+PHASE 15:
+Perform complete testing and fix errors.
+
+PHASE 16:
+Prepare deployment and documentation.
+
+Do not skip testing between phases.
+
+After completing each phase, verify the functionality before continuing.
+
+If a required API key, OAuth credential or external service configuration is missing, clearly explain what is needed and continue implementing the parts that do not depend on it.
+
+Do not claim that an external integration works until it has actually been tested.
+
+---
+
+# 25. FINAL PROJECT EXPECTATIONS
+
+The final application must provide:
+
+1. A premium public landing page.
+2. Separate Admin and Customer portals.
+3. Admin authentication.
+4. Event creation and management.
+5. Google Drive integration.
+6. Direct image upload.
+7. Automatic face detection.
+8. Facial embedding extraction.
+9. Actual DMML algorithms.
+10. Unique QR code generation for every event.
+11. Customer QR scanning and event access.
+12. Selfie-based facial recognition.
+13. Matching photograph gallery.
+14. Individual and ZIP downloads.
+15. DMML analytics dashboard.
+16. Real-time processing status.
+17. Secure image storage.
+18. Proper database integration.
+19. Privacy and security controls.
+20. Complete deployment instructions.
+
+The project should look and behave like a real commercial photography platform.
+
+PRIORITY:
+
+Working functionality > Attractive UI alone.
+
+Actual DMML implementation > Fake AI demonstrations.
+
+Secure architecture > Unrestricted public access.
+
+Maintainable code > Unstructured generated code.
+
+Build EventLens as a complete academic-quality and commercially presentable full-stack web application.
