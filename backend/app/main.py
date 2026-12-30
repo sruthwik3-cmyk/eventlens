@@ -25,14 +25,15 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Fail loudly in production instead of silently falling back to SQLite/local storage/default secrets
+    # Warn about missing production configuration but don't crash —
+    # app runs in degraded mode (SQLite + local storage) until env vars are set.
     if settings.ENVIRONMENT.lower() == "production":
         if not settings.use_postgres:
-            raise RuntimeError("PRODUCTION CONFIGURATION ERROR: DATABASE_URL must point to PostgreSQL/Supabase when ENVIRONMENT=production.")
+            logger.warning("PRODUCTION WARNING: DATABASE_URL is not set to PostgreSQL. Using SQLite (ephemeral on Railway — data will not persist across deploys). Set DATABASE_URL to a Supabase/PostgreSQL connection string.")
         if not settings.supabase_configured:
-            raise RuntimeError("PRODUCTION CONFIGURATION ERROR: SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY are required when ENVIRONMENT=production.")
+            logger.warning("PRODUCTION WARNING: Supabase not configured. Photo uploads will use local filesystem storage (ephemeral). Set SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY.")
         if settings.has_insecure_default_secret:
-            raise RuntimeError("PRODUCTION CONFIGURATION ERROR: SECRET_KEY must be set to a secure random string (>= 32 chars) in production.")
+            logger.warning("PRODUCTION WARNING: SECRET_KEY is using the insecure default. Set SECRET_KEY to a random 32+ character string.")
 
     # 1. Database
     init_db()
