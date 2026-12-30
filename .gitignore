@@ -30,3 +30,6 @@ backend/storage/qr/
 # OS & editor
 .DS_Store
 Thumbs.db
+
+# Frontend incremental build artifact
+frontend/tsconfig.tsbuildinfo
